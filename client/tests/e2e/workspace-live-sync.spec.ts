@@ -59,13 +59,12 @@ test("separate browser sessions synchronize workspace changes without navigation
     await expect(second.getByRole("link", { name: contact })).toBeVisible()
 
     await second.getByRole("link", { name: "Settings", exact: true }).click()
-    const conversationLanguage = second.getByRole("combobox", { name: "Conversation language", exact: true })
-    await expect(conversationLanguage).toHaveValue(preferences.language)
+    await expect(second.getByLabel("Conversation language")).toHaveValue(preferences.language)
     const language = preferences.language === "ru" ? "en" : "ru"
     const frequency = preferences.hint_frequency === "rare" ? "normal" : "rare"
     await second.getByLabel("Hint frequency").selectOption(frequency)
     expect((await api.patch("/api/me/preferences", { data: { language } })).ok()).toBeTruthy()
-    await expect(conversationLanguage).toHaveValue(language)
+    await expect(second.getByLabel("Conversation language")).toHaveValue(language)
     await expect(second.getByLabel("Hint frequency")).toHaveValue(frequency)
     const glassesNotices = second.getByRole("switch", { name: "Notifications on glasses" })
     await expect(glassesNotices).toBeChecked({ checked: originalNotifications.enabled })

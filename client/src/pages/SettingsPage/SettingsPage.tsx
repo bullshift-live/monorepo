@@ -59,16 +59,6 @@ export function SettingsPage() {
             <option value="en">{t("English")}</option><option value="ru">{t("Russian")}</option>
           </select>
         </label>
-        <div>
-          <label>{t("Assistant language")}
-            <select disabled={pending} aria-describedby="assistant-language-help" value={draft.assistant_language ?? ""}
-              onChange={event => change({ assistant_language: (event.target.value || null) as Preferences["assistant_language"] })}>
-              <option value="">{t("Use conversation language")}</option>
-              <option value="en">{t("English")}</option><option value="ru">{t("Russian")}</option>
-            </select>
-          </label>
-          <p className={styles.help} id="assistant-language-help">{t("Used for generated briefings, meeting hints and reports.")}</p>
-        </div>
         <label>{t("Microphone")}
           <input className={styles.source} readOnly value={t("Glasses")} />
         </label>
