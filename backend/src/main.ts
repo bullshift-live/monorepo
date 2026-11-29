@@ -5,6 +5,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { randomUUID } from "node:crypto";
 import { json } from "express";
 import type { NextFunction, Request, Response } from "express";
+import { apiCorsOptions } from "./common/api-cors";
 import { runWithOperation } from "./common/operation-context";
 import { AppModule } from "./app.module";
 import { AppConfigService } from "./config/app-config.service";
@@ -32,14 +33,8 @@ async function bootstrap() {
       next();
     });
   }
-  app.enableCors((req: Request, done) => {
-    done(null, {
-      origin: config.httpCorsOrigin(req.path),
-      credentials: true,
-      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type", "Authorization", "X-Telegram-Session"],
-      exposedHeaders: ["X-Request-ID"],
-    });
+  app.enableCors((request: Request, done) => {
+    done(null, apiCorsOptions(request, config.apiCorsOrigins));
   });
   app.use("/api/meetings/:meetingId/live-sessions/:sessionId/speaker-calibration", json({ limit: "4mb" }));
   app.useBodyParser("json", { limit: "384kb" });

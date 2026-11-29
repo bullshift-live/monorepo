@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { GmailMeetingSuggestions } from "./gmail-meeting-suggestions";
+import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { GmailMailbox, GmailMessage, Prisma } from "@prisma/client";
 import { DatabaseService } from "../database/database.service";
@@ -17,8 +18,34 @@ export function gmailCard(message:GmailMessage,alert=false) {
 }
 
 @Injectable()
-export class GmailSync {
-  constructor(private readonly db:DatabaseService,private readonly api:GmailApi,private readonly prefs:GlassesPreferencesService) {}
+export class GmailSync implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(GmailSync.name);
+  private timer?: ReturnType<typeof setInterval>;
+  private pending?: Promise<void>;
+
+  constructor(private readonly db:DatabaseService,private readonly api:GmailApi,private readonly prefs:GlassesPreferencesService,
+    private readonly suggestions:GmailMeetingSuggestions) {}
+
+  onApplicationBootstrap() {
+    this.timer = setInterval(() => {
+      this.pending ??= this.backgroundSync().catch(() => this.logger.warn("Gmail meeting suggestion sync will retry"))
+        .finally(() => { this.pending = undefined; });
+    }, 15000);
+    this.timer.unref();
+  }
+
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await this.pending;
+  }
+
+  private async backgroundSync() {
+    const boxes = await this.db.gmailMailbox.findMany({
+      where: { revoked: false, due: { lte: new Date() } }, orderBy: [{ due: "asc" }, { id: "asc" }], take: 4,
+    });
+    await Promise.all(boxes.map(box => this.sync(box)));
+    await this.suggestions.scan();
+  }
 
   async inbox(userId:string,since:Date) {
     const mailbox = await this.db.gmailMailbox.findUnique({where:{userId}});
@@ -62,7 +89,7 @@ export class GmailSync {
     const history = page.history ?? [];
     const added = new Set(history.flatMap(h => (h.messagesAdded ?? []).map(v => v.message.id)));
     const deleted = history.flatMap(h => (h.messagesDeleted ?? []).map(v => v.message.id));
-    const threads = new Set((page.messages ?? []).concat(history.flatMap(h => h.messages ?? [])).map(m => m.threadId).filter(Boolean));
+    const threads = new Set((page.messages ?? []).concat(history.flatMap(h => [...(h.messages ?? []), ...(h.messagesAdded ?? []).map(entry => entry.message)])).map(m => m.threadId).filter(Boolean));
     const results:{thread:string;messages:GmailMail[]}[] = [];
     const ids = [...threads];
     for (let i=0;i<ids.length;i+=3) {
@@ -93,11 +120,15 @@ export class GmailSync {
   private async saveThread(tx:Prisma.TransactionClient,mailboxId:string,thread:string,messages:GmailMail[],added:Set<string>) {
     const pending = messages.filter(m => eligible(m.labelIds ?? [],everything) && !isAnswered(m,messages));
     await tx.gmailMessage.updateMany({where:{mailboxId,thread,source:{notIn:pending.map(m=>m.id)}},data:{labels:[]}});
-    for (const m of pending) {
-      const fields = {thread,labels:m.labelIds ?? [],name:header(m.payload,"From").slice(0,512),recipient:recipient(m),
+    const newInbox = messages.filter(m => added.has(m.id) && (m.labelIds ?? []).includes("INBOX")
+      && !(m.labelIds ?? []).some(label => ["SENT", "DRAFT", "SPAM", "TRASH"].includes(label)));
+    const tracked = new Map([...pending, ...newInbox].map(message => [message.id, message]));
+    const pendingIds = new Set(pending.map(message => message.id));
+    for (const m of tracked.values()) {
+      const fields = {thread,labels:pendingIds.has(m.id) ? m.labelIds ?? [] : [],name:header(m.payload,"From").slice(0,512),recipient:recipient(m),
         subject:header(m.payload,"Subject").slice(0,1024),preview:(m.snippet ?? "").slice(0,700),sentAt:new Date(Number(m.internalDate))};
       await tx.gmailMessage.upsert({where:{mailboxId_source:{mailboxId,source:m.id}},
-        update:fields,create:{id:randomUUID(),mailboxId,source:m.id,live:added.has(m.id),...fields}});
+        update:fields,create:{id:randomUUID(),mailboxId,source:m.id,live:added.has(m.id),meetingScanDue:added.has(m.id) ? new Date() : null,...fields}});
     }
   }
 }

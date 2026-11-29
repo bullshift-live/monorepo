@@ -9,32 +9,30 @@ type Hint = LiveEvent & { text: string }
 type Reading = { kind: "reader"; hint: Hint; page: number; newestAtOpen: number }
 type History = { kind: "history"; hints: Hint[]; index: number }
 
-export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>) {
+export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>, canPresent: boolean) {
   const { t } = useTranslation()
   const [screen, setScreen] = useState<Reading | History>()
   const [expired, setExpired] = useState<number>()
   const latest = hints.at(-1)
   const id = latest?.event_id
+  const preview = canPresent && !screen && latest && id !== expired && !dismissed.has(id) ? latest : undefined
+  const previewId = preview?.event_id
   useEffect(() => {
-    if (id === undefined) return
-    const timer = setTimeout(() => setExpired(id), 10000)
+    if (previewId === undefined) return
+    const timer = setTimeout(() => setExpired(previewId), 10000)
     return () => clearTimeout(timer)
-  }, [id])
-  const preview = latest && id !== expired && !dismissed.has(id) ? latest : undefined
+  }, [previewId])
   const lines = screen?.kind === "reader" ? readerLines(screen.hint.text) : []
   const pages = Math.ceil(lines.length / readerPageRows)
   const open = (hint: Hint) => {
     setScreen({kind: "reader", hint, page: 0, newestAtOpen: latest?.event_id ?? hint.event_id})
-    setExpired(id)
+    if (hint.event_id === previewId) setExpired(previewId)
   }
   const close = () => setScreen(undefined)
 
   function handle(input: GlassesInput) {
     if (!screen) return false
-    if (input === "double-tap") {
-      setExpired(id)
-      close()
-    }
+    if (input === "double-tap") close()
     if (input === "tap" && screen.kind === "history") open(screen.hints[screen.index])
     if (input === "up" || input === "down") {
       const step = input === "down" ? 1 : -1
@@ -56,7 +54,7 @@ export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>)
     body: screen.hints.map((h, i) => (i === screen.index ? "> " : "") + h.text.replace(/\s+/g, " ")).join("\n"),
     footer: t("Tap to open · Double tap to exit"),
   } : undefined
-  return { preview, display, handle, close, open,
+  return { preview, display, handle, close, open, hidePreview: () => setExpired(previewId),
     selectHistory(id: string) {
       const hint = screen?.kind === "history" && screen.hints.find(h => String(h.event_id) === id)
       if (hint) open(hint)

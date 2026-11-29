@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next"
 import { Link, useSearchParams } from "react-router-dom"
-import { TelegramSuggestions } from "../../features/telegram/TelegramSuggestions"
+import { MeetingSuggestions } from "../../features/telegram/TelegramSuggestions"
 import { Page } from "../../components/Page/Page"
 import { useWorkspace } from "../../features/workspace/context"
 import { dateKey, participantNames, type Meeting } from "../../features/meetings/model"
@@ -76,7 +76,7 @@ export function MeetingsPage() {
         <span>{t("Unscheduled")}</span><strong>{unscheduled}</strong>
       </button>
     </div>
-    <TelegramSuggestions />
+    <MeetingSuggestions />
     <div className={styles.tools}>
       <div className={styles.filters} role="group" aria-label={t("Filter meetings")}>
         {filters.map(option => <button key={option} type="button" aria-pressed={option === filter} onClick={() => setFilter(option)}>{t(option)}</button>)}

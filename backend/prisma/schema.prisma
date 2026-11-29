@@ -773,6 +773,10 @@ model TelegramBusinessConnection {
 }
 
 model MeetingSuggestion {
+  gmailMailboxId String? @map("gmail_mailbox_id") @db.Uuid
+  gmailMessageId String? @map("gmail_message_id")
+  gmailMailbox GmailMailbox? @relation(fields: [gmailMailboxId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@unique([gmailMailboxId, gmailMessageId])
   decisionTriggerId BigInt? @map("decision_trigger_id")
   decisionWriter String? @map("decision_writer")
   id String @id @db.Uuid
@@ -1052,6 +1056,7 @@ model GmailMailbox {
   claim        String? @db.Uuid
   failures     Int @default(0)
   messages     GmailMessage[]
+  meetingSuggestions MeetingSuggestion[]
 }
 
 model GmailMessage {
@@ -1069,6 +1074,8 @@ model GmailMessage {
   live      Boolean @default(false)
   handled   Boolean @default(false)
   draft     GmailDraft?
+  meetingScanDue DateTime? @db.Timestamptz(6)
+  @@index([meetingScanDue])
   @@unique([mailboxId, source])
   @@index([mailboxId, sentAt])
 }

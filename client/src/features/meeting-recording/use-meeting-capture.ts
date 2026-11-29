@@ -38,7 +38,6 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const { events, ready, error, reconnect, send, session } = live
   const timeline = meetingTimeline(events)
   const { latestHint, results, marked } = timeline
-  const reader = useHintReader(timeline.hints, timeline.dismissed)
   const markTarget = results.filter(row => row.type === "response" && row.transcript
     && !row.request_id?.startsWith("hint_") && !marked.has(row.event_id)).at(-1)
   const [menu, setMenu] = useState<Menu>("listening")
@@ -60,6 +59,11 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const clock = [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, "0")).join(":")
   const calibrating = calibration && !ended && phase !== "idle"
   const { replies, state: notifications } = useG2Replies(phase === "recording" && !calibrating, inboxSince)
+  const inboxActive = menu === "listening" && phase === "recording" && !calibrating &&
+    notifications.items.length > 0 && notifications.stage !== "deferred"
+  const reader = useHintReader(timeline.hints, timeline.dismissed, !busy && !calibration &&
+    ((phase === "recording" && menu === "listening" && !inboxActive) ||
+      (phase === "idle" && (menu === "listening" || menu === "pause"))))
   function showMenu(next: Menu) {
     setMenu(next)
     setSelection("")
@@ -97,8 +101,9 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const hint = reader.preview
   const previewLine = fitLensLine(hint?.text.trim().split(/\r?\n/, 1)[0] ?? "", 500, hintTextWidth)
   const hintBody = useLensHint(previewLine, hint?.event_id)
-  const lensView = !busy && !calibrating && choices.length ? "menu"
-    : !calibrating && phase === "recording" ? hintBody ? "hint-preview" : "listening"
+  const lensView = hint ? "hint-preview"
+    : !busy && !calibrating && choices.length ? "menu"
+    : !calibrating && phase === "recording" ? "listening"
     : phase === "retry" ? "offline" : "message"
   const participant = meeting.participants?.join(", ") || meeting.title
   const source = hint?.hint?.sources?.[0]
@@ -113,9 +118,11 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
     : phase === "mic-error" ? lensScreen(t("REC?"), t("Microphone stop unconfirmed"), t("Press to retry"))
     : calibrating ? lensScreen(t("VOICE CALIBRATION"), phase === "recording" ? t("Speak in your normal voice") + " · " + clock + " / 01:00" : message,
       phase === "recording" ? t("Press to save sample") : undefined)
+    : hint ? lensScreen(phase === "recording" ? `${t("LISTENING · REC")}  ${clock}`
+      : menu === "pause" ? `${t("PAUSED")} · ${clock}` : t("HINT"), recordingHint, t("Tap to expand"))
     : choices.length && !busy ? lensScreen(menu === "actions" ? `${t("LISTENING · REC")}  ${clock}`
       : menu === "confirm" ? t("End this meeting?") : `${t("PAUSED")} · ${clock}`, menuBody, menu === "pause" ? t("Double tap · Main menu") : t("Swipe to move · Press to select"))
-    : phase === "recording" ? lensScreen(`${t("LISTENING · REC")}  ${clock}`, recordingHint || meeting.title, hint ? t("Tap to expand") : t("Tap to pause · Swipe for actions · Double tap for home"))
+    : phase === "recording" ? lensScreen(`${t("LISTENING · REC")}  ${clock}`, meeting.title, t("Tap to pause · Swipe for actions · Double tap for home"))
     : phase === "retry" ? lensScreen(`${t("NOT LISTENING")}  ${clock}`, t("Connection interrupted"), t("Press to retry delivery"))
     : busy ? lensScreen(phase === "starting" ? t("CONNECTING") : ending ? t("ENDING MEETING") : t("PROCESSING AUDIO"), meeting.title)
     : calibration ? lensScreen(t("VOICE CALIBRATION"), message, t("Press to record meeting"))
@@ -188,8 +195,7 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   }
 
   const reading = !busy && !calibrating && (phase === "recording" || phase === "idle") ? reader.display : undefined
-  const notificationsVisible = !reading && menu === "listening" && !calibrating && phase === "recording" && notifications.items.length > 0 &&
-    notifications.stage !== "deferred"
+  const notificationsVisible = !reading && inboxActive
   const notification = notificationsVisible ? replyScreen(notifications, heading, t) : undefined
   const overlay = reading ?? notification
   const quote = notification?.quote
@@ -254,14 +260,21 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
     if (notificationsVisible) {
       if (handleReplyInput(replies, input, false, () => showMenu("actions"))) return
     }
+    if (hint && input === "tap") {
+      reader.open(hint)
+      return
+    }
+    if (hint && phase === "idle" && (input === "up" || input === "down")) {
+      reader.hidePreview()
+      return
+    }
     if (input === "up" || input === "down") {
       if (choices.length) {
         const step = input === "up" ? -1 : 1
         setSelection(choices[(selected + choices.length + step) % choices.length])
       } else if (!calibrating && phase === "recording") showMenu("actions")
     } else if (input === "tap") {
-      if (!choices.length && phase === "recording" && !calibrating && hint) reader.open(hint)
-      else if (!choices.length) activate()
+      if (!choices.length) activate()
       else {
         chooseAction(choices[selected])
       }

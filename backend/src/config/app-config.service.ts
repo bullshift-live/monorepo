@@ -20,36 +20,28 @@ function baseUrl(name: string, fallback: string): string {
   return value;
 }
 
+function httpOrigins(value: string): string[] {
+  return [...new Set(value.split(",").map(item => item.trim()).filter(item => {
+    try {
+      const url = new URL(item);
+      return (url.protocol === "https:" || url.protocol === "http:") && url.origin === item;
+    } catch {
+      return false;
+    }
+  }))];
+}
+
 export const MAX_AUDIO_BYTES = positiveInt("MAX_AUDIO_MB", 25) * 1024 * 1024;
 
 @Injectable()
 export class AppConfigService {
   readonly host = process.env.HOST?.trim() || "0.0.0.0";
   readonly port = positiveInt("PORT", 8000);
-  readonly corsOrigins = (
-    process.env.CORS_ORIGINS ||
-    "http://localhost:5173,http://127.0.0.1:5173"
-  )
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  // Development WebView origins are API clients, not OAuth return destinations.
+  readonly corsOrigins = httpOrigins(process.env.CORS_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173");
+  // Development WebView origins are API clients. OAuth return destinations keep their own list.
   readonly apiCorsOrigins = process.env.NODE_ENV === "development"
-    ? [...this.corsOrigins, ...(process.env.EVEN_HUB_DEV_ORIGINS || "").split(",").map(item => item.trim()).filter(item => {
-      try {
-        const url = new URL(item);
-        return ["http:", "https:"].includes(url.protocol) && url.origin === item;
-      } catch { return false; }
-    })]
+    ? [...new Set([...this.corsOrigins, ...httpOrigins(process.env.EVEN_HUB_DEV_ORIGINS ?? "")])]
     : this.corsOrigins;
-  private readonly allowAllApiOrigins = process.env.CORS_ALLOW_ALL_ORIGINS === "true";
-  httpCorsOrigin(requestPath: string): true | string[] {
-    const path = requestPath.toLowerCase().replace(/\/+$/, "");
-    // Browser-bound OAuth uses ambient cookies, including on its return and result routes.
-    const cookieFlow = path.startsWith("/api/auth/google/") || path.startsWith("/api/auth/oauth/")
-      || path.startsWith("/api/integrations/google-calendar/connect") || path.endsWith("/oauth/callback");
-    return this.allowAllApiOrigins && path.startsWith("/api/") && !cookieFlow ? true : this.apiCorsOrigins;
-  }
 
   readonly maxAudioBytes = MAX_AUDIO_BYTES;
   readonly audioBackend = this.audioMode();

@@ -50,7 +50,7 @@ test("Gmail sync resumes pages, reconciles expired history, scopes generation an
     assert.fail("Unexpected request "+path);
   }};
   const preferences={get:async()=>prefs};
-  const sync=new GmailSync(db,api,preferences);
+  const sync=new GmailSync(db,api,preferences,{scan:async()=>{}});
   const inbox=()=>sync.inbox(owner,new Date(0));
   const due=()=> db.gmailMailbox.update({where:{id:mailboxId},data:{due:new Date(0)}});
   const state=()=> db.gmailMailbox.findUniqueOrThrow({where:{id:mailboxId}});
