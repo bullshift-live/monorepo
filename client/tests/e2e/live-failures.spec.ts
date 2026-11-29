@@ -1275,7 +1275,7 @@ test("opened G2 hint keeps its page through speech, a newer hint and Telegram", 
   await expect(html).toHaveAttribute("data-mic","on")
 })
 
-test("an expired G2 hint remains available from the pause menu", async ({page}) => {
+test("an unopened G2 hint stays visible and can be reopened from the pause menu", async ({page}) => {
   await mockMeeting(page, {deviceStatus:true})
   await mockAudioSocket(page, "Retained hint")
   await page.clock.install()
@@ -1286,7 +1286,11 @@ test("an expired G2 hint remains available from the pause menu", async ({page}) 
   const lens = (pattern: RegExp) => expect(html).toHaveAttribute("data-lens",pattern)
   const gesture = (detail: number) => page.evaluate(detail => window.dispatchEvent(new CustomEvent("glasses-gesture",{detail})),detail)
   await lens(/Tap to expand/)
-  await page.clock.fastForward(11000)
+  await page.clock.fastForward(30_000)
+  await lens(/Retained hint[\s\S]*Tap to expand/)
+  await gesture(0)
+  await lens(/1\/1[\s\S]*Retained hint/)
+  await gesture(9)
   await lens(/Tap to pause/)
   await gesture(0)
   await lens(/Paused/)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { readerLines, readerPageRows } from "../../platform/even-hub/layout"
 import type { GlassesInput } from "../../platform/even-hub/glasses-page"
@@ -12,21 +12,16 @@ type History = { kind: "history"; hints: Hint[]; index: number }
 export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>, canPresent: boolean) {
   const { t } = useTranslation()
   const [screen, setScreen] = useState<Reading | History>()
-  const [expired, setExpired] = useState<number>()
+  const [hiddenPreviewId, setHiddenPreviewId] = useState<number>()
   const latest = hints.at(-1)
   const id = latest?.event_id
-  const preview = canPresent && !screen && latest && id !== expired && !dismissed.has(id) ? latest : undefined
+  const preview = canPresent && !screen && latest && id !== hiddenPreviewId && !dismissed.has(id) ? latest : undefined
   const previewId = preview?.event_id
-  useEffect(() => {
-    if (previewId === undefined) return
-    const timer = setTimeout(() => setExpired(previewId), 10000)
-    return () => clearTimeout(timer)
-  }, [previewId])
   const lines = screen?.kind === "reader" ? readerLines(screen.hint.text) : []
   const pages = Math.ceil(lines.length / readerPageRows)
   const open = (hint: Hint) => {
     setScreen({kind: "reader", hint, page: 0, newestAtOpen: latest?.event_id ?? hint.event_id})
-    if (hint.event_id === previewId) setExpired(previewId)
+    if (hint.event_id === previewId) setHiddenPreviewId(previewId)
   }
   const close = () => setScreen(undefined)
 
@@ -61,7 +56,7 @@ export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>,
     body: screen.hints.map((h, i) => (i === screen.index ? "> " : "") + h.text.replace(/\s+/g, " ")).join("\n"),
     footer: t("Tap to open · Double tap to exit"),
   } : undefined
-  return { preview, display, handle, close, open, hidePreview: () => setExpired(previewId),
+  return { preview, display, handle, close, open, hidePreview: () => setHiddenPreviewId(previewId),
     selectHistory(id: string) {
       const hint = screen?.kind === "history" && screen.hints.find(h => String(h.event_id) === id)
       if (hint) open(hint)
