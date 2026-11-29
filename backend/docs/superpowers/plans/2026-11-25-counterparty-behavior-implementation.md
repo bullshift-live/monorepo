@@ -8,11 +8,11 @@
 
 **Tech Stack:** NestJS, TypeScript, Prisma ORM, PostgreSQL. FFmpeg for server-side audio decoding (MP3/OGG/WAV → PCM). Speaker embedding: ReDimNet2 ONNX (192-dim, L2-normalized).
 
-## Состояние серверного API
+## Server API Status
 
-Черновик отчёта содержит редактируемое наблюдение о собеседнике. При явном подтверждении его можно сохранить в карточку участника. Для группы каждый получатель и текст выбираются отдельно. Следующие справки и Live-подсказки получают заметки разрешённых участников. Интеграционный тест проходит путь от подтверждения отчёта до чтения заметки в другой встрече. [Контракт памяти](../../backend-foundation-api.md#наблюдение-в-карточке-собеседника)
+The draft report includes an editable observation about the counterparty. With explicit confirmation, the user can save it to the participant's profile. For a group meeting, the user chooses each recipient and the text separately. Later briefings and live hints use notes for authorized participants. The integration test covers the path from confirming the report to reading the note in another meeting. [Memory contract](../../backend-foundation-api.md#counterparty-observation-in-the-contact-profile)
 
-Сервер принимает голосовые образцы для постоянных профилей. В Live гостя можно связать с участником по номеру гостя или создать для него карточку по имени. Для приёмки на оборудовании остаются измерения на записях с очков. [Голосовые проверки](2026-11-25-voice-and-gbrain-unified.md#проверка-голоса-через-openrouter)
+The server accepts voice samples for persistent profiles. During a live meeting, the user can match a guest to a participant by guest number or create a profile for the guest by name. Hardware acceptance still requires measurements with recordings made on the glasses. [Voice verification](2026-11-25-voice-and-gbrain-unified.md#voice-verification-through-openrouter)
 
 ## Global Constraints
 

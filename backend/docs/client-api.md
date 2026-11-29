@@ -1,10 +1,10 @@
-# Контракт frontend-клиента
+# Frontend client contract
 
-Актуальный контракт переговорного ассистента для Telegram Mini App: [аккаунты, Google OAuth, Calendar, привязка очков и встречи](backend-foundation-api.md). Устойчивые SDK-сессии и восстановление после разрывов описаны в [пакетном контракте](assistant-packets-api.md). Ниже — диагностический голосовой WebSocket и MTProto-ручки.
+The current negotiation assistant contract for the Telegram Mini App covers [accounts, Google OAuth, Calendar, glasses pairing, and meetings](backend-foundation-api.md). The [packet protocol](assistant-packets-api.md) covers persistent SDK sessions and reconnect recovery. This document covers the diagnostic voice WebSocket and MTProto endpoints.
 
-Документ нужен, чтобы начать разработку браузерного клиента голосового ассистента. Клиент подключается по WebSocket, стримит микрофон и показывает транскрипцию и текстовый ответ. При `AUDIO_BACKEND=openrouter` собранные речевые фрагменты сначала транскрибируются OpenRouter STT, затем текст передаётся текстовой модели и приходит финальное событие транскрипции. При `AUDIO_BACKEND=whisper` доступны потоковые распознанные фразы и голосовые Telegram-инструменты. Для `/api/voice/live` backend ведёт контекст в пределах WebSocket-соединения; клиент передаёт последние реплики при новом подключении.
+Use this guide to build a browser client for the voice assistant. The client connects over WebSocket, streams microphone audio, and displays the transcript and text response. With `AUDIO_BACKEND=openrouter`, OpenRouter STT transcribes each assembled speech segment before the text model receives it. The server emits a final transcript event. With `AUDIO_BACKEND=whisper`, the client receives streaming transcription and can access voice-controlled Telegram tools. For `/api/voice/live`, the backend keeps context for the current WebSocket connection. The client supplies recent turns on a new connection.
 
-## Подключение и жизненный цикл экрана
+## Connection and screen lifecycle
 
 Endpoint:
 
@@ -13,22 +13,22 @@ ws://<backend-host>:8000/api/voice/live
 wss://<backend-host>/api/voice/live
 ```
 
-Для клиента на `localhost:5173` backend по умолчанию доступен на `http://localhost:8000`. В dev режиме задайте базовый URL backend в клиентской конфигурации; для WebSocket замените `http` на `ws`, а `https` на `wss`. Backend разрешает HTTP-запросы с `http://localhost:5173` и `http://127.0.0.1:5173`; другие origins задаются через `CORS_ORIGINS`.
+For a client on `localhost:5173`, the backend defaults to `http://localhost:8000`. In development mode, set the backend base URL in the client configuration. For WebSockets, use `ws` for `http` and `wss` for `https`. The backend permits HTTP requests from `http://localhost:5173` and `http://127.0.0.1:5173`. Configure other origins in `CORS_ORIGINS`.
 
-Протокол — JSON поверх WebSocket; binary frames не поддерживаются.
+The protocol uses JSON over WebSocket. It does not support binary frames.
 
-Состояния интерфейса:
+The interface has six states.
 
-1. `connecting` — сокет подключается, пользователь ещё не говорит.
-2. `waiting_for_ready` — клиент отправил `configure`, ждёт `ready`.
-3. `listening` — можно отправлять аудиофреймы с микрофона.
-4. `processing` — модель обрабатывает аудиофрагмент и формирует ответ; в режиме Whisper перед этим выполняется STT. Пользователь может продолжать говорить.
-5. `stopping` — микрофон остановлен, клиент ждёт обработку последнего фрагмента, ответы и `session_done`. В прямом режиме ожидать `transcript` не нужно.
-6. `error` — показать сообщение из `error`; завершить текущую запись и предложить переподключиться.
+1. `connecting` — The socket is connecting. The user has not started speaking.
+2. `waiting_for_ready` — The client has sent `configure` and is waiting for `ready`.
+3. `listening` — The client can send audio frames from the microphone.
+4. `processing` — The model processes a speech segment and generates a response. Whisper mode runs STT first. The user can keep speaking.
+5. `stopping` — The microphone is stopped. The client waits for the final segment to be processed, responses to arrive, and `session_done`. In direct mode, it does not need to wait for `transcript`.
+6. `error` — Show the message from `error`, finish the current recording, and offer to reconnect.
 
-Для первой версии достаточно одной кнопки «Начать / остановить», ленты реплик пользователя и ассистента и индикатора состояния. Один WebSocket обслуживает одну запись; после `session_done` или закрытия сокета для новой записи создаётся новое соединение.
+The first version only needs a Start/Stop button, a feed of user and assistant turns, and a status indicator. Each WebSocket handles one recording. After `session_done` or a socket close, create a new connection for the next recording.
 
-## Типы сообщений
+## Message types
 
 ```ts
 export type ChatMessage = {
@@ -95,154 +95,154 @@ export type TelegramUser = {
 };
 ```
 
-Клиенту следует игнорировать неизвестные `type`, чтобы новые события backend не ломали старую версию UI.
+Ignore unknown `type` values so new backend events do not break older clients.
 
-## Настройка сессии
+## Session configuration
 
-После `WebSocket.onopen` отправить `configure` один раз и не начинать запись до `ready`:
+Send `configure` once after `WebSocket.onopen`. Wait for `ready` before recording.
 
 ```json
 {
   "type": "configure",
   "model": "anthropic/claude-haiku-5.5",
-  "system_prompt": "Отвечай кратко на русском языке.",
+  "system_prompt": "Reply briefly in English.",
   "conversation": [
-    { "role": "user", "content": "Привет" },
-    { "role": "assistant", "content": "Привет! Чем помочь?" }
+    { "role": "user", "content": "Hello" },
+    { "role": "assistant", "content": "Hello! How can I help?" }
   ]
 }
 ```
 
-Все поля кроме `type` необязательны. Для использования серверной модели лучше не передавать `model`; в режиме `openrouter` это текстовая модель для ответа, а STT-модель задаётся через `OPENROUTER_STT_MODEL` только на backend. `telegram_session_token` применяется только при `AUDIO_BACKEND=whisper`; режим OpenRouter не подключает голосовые Telegram-действия. Ручные HTTP-ручки Telegram продолжают работать.
+Every field except `type` is optional. Omit `model` to use the server default. In `openrouter` mode, it selects the text model that produces the response. Set the STT model through `OPENROUTER_STT_MODEL` on the backend only. `telegram_session_token` applies only when `AUDIO_BACKEND=whisper`. OpenRouter mode does not enable voice-controlled Telegram actions. Manual Telegram HTTP endpoints remain available.
 
-| Поле | Формат и ограничение | Если пропущено |
+| Field | Format and limit | Default when omitted |
 | --- | --- | --- |
-| `model` | строка, до 160 символов | Модель OpenRouter из конфигурации backend. |
-| `system_prompt` | строка, до 4000 символов | Системная инструкция backend по умолчанию. |
-| `conversation` | массив до 20 сообщений; `content` до 12000 символов | Пустая история. |
-| `telegram_session_token` | строка-токен из `telegram.auth.authorized`, до 128 символов | Голосовая сессия без доступа к Telegram-действиям. |
+| `model` | String, up to 160 characters | The OpenRouter model from the backend configuration. |
+| `system_prompt` | String, up to 4000 characters | The default backend system prompt. |
+| `conversation` | An array of up to 20 messages. `content` is limited to 12000 characters. | Empty history. |
+| `telegram_session_token` | Token string from `telegram.auth.authorized`, up to 128 characters | A voice session without access to Telegram actions. |
 
-В режиме Whisper токен привязывает команды этой WebSocket-сессии к одному Telegram-аккаунту. Backend проверяет его при настройке и повторно проверяет активность перед Telegram-действиями. Не передавайте Telegram `StringSession` на клиент: токен хранится в защищённом хранилище устройства и отправляется только по HTTPS/WSS.
+In Whisper mode, the token binds commands in this WebSocket session to one Telegram account. The backend validates it on configuration and checks that it is still active before Telegram actions. Keep the Telegram `StringSession` on the server. Store the client token in secure device storage and send it only over HTTPS or WSS.
 
-Клиент хранит историю самостоятельно. В режиме Whisper добавлять пользовательскую реплику при получении финального `transcript`, ответ ассистента — после `assistant_done`. В прямом режиме `openrouter` после обработки целого аудиофрагмента приходит финальный `transcript` с распознанной фразой; добавьте её в историю, затем добавьте ответ после `assistant_done`. Сервер также пополняет свою историю и передаёт предыдущие реплики модели при обработке последующих фрагментов в том же WebSocket-сеансе. Ручной `input.text` известен клиенту и добавляется при отправке. Передавать в `conversation` последние не более 20 сообщений.
+The client maintains its own history. In Whisper mode, add a user turn on the final `transcript` and add the assistant response after `assistant_done`. In direct `openrouter` mode, the server emits the final `transcript` with the recognized phrase after processing a complete audio segment. Add it to history, then add the response after `assistant_done`. The server also updates its own history and passes preceding turns to the model for subsequent segments in the same WebSocket session. The client already knows the text of manual `input.text` and adds it when sending. Pass at most the latest 20 messages in `conversation`.
 
-## Стриминг аудио
+## Audio streaming
 
-Клиент захватывает mono аудио с микрофона, приводит его к **PCM signed 16-bit little-endian, 24 000 Hz, mono**, кодирует каждый небольшой аудиофрейм отдельно в base64 и отправляет:
+Capture mono audio from the microphone and convert it to **signed 16-bit little-endian PCM at 24,000 Hz, mono**. Encode each small audio frame separately in base64 and send the following message.
 
 ```json
 { "type": "input_audio_buffer.append", "audio": "<base64 PCM16>" }
 ```
 
-Это сырые PCM-данные без WAV/MP3 заголовка. Если AudioContext даёт другой sample rate, frontend должен пересэмплировать сигнал до 24 кГц. Для преобразования `Float32` в PCM16: ограничить sample диапазоном `[-1, 1]`, отрицательные значения умножить на `32768`, неотрицательные — на `32767`, записать little-endian.
+Send raw PCM data without a WAV or MP3 header. If the AudioContext uses another sample rate, resample the signal to 24 kHz in the frontend. To convert `Float32` to PCM16, clamp each sample to `[-1, 1]`, multiply negative samples by `32768` and non-negative samples by `32767`, then write in little-endian order.
 
-Отправлять аудиофреймы только после `ready` и пока сокет открыт. Сервер ограничивает размер одного WebSocket-сообщения 256 КиБ и суммарный размер записи значением `MAX_AUDIO_MB` (по умолчанию 25 МБ). Для браузерного клиента отправляйте небольшие фреймы, а не всю запись одним сообщением.
+Send audio frames only once `ready` has arrived and while the socket is open. The server limits each WebSocket message to 256 KiB and the total recording to `MAX_AUDIO_MB` (25 MB by default). Browser clients should send small frames instead of the entire recording in one message.
 
-В режиме `openrouter` backend использует простой порог RMS и паузу 700 мс, собирая фрагменты до 12 секунд. Это не полноценный VAD и не протокол Gemini Live: шум может влиять на разбиение. Собранный фрагмент отправляется отдельным запросом в STT, а полученный текст — отдельным запросом текстовой модели. Можно вручную завершить текущий фрагмент сообщением `{ "type": "input_audio_buffer.commit" }`, сохранив соединение. В режиме Whisper границы определяет его VAD. Клиент использует `speech_started` и `speech_stopped` как UI-индикаторы, а не как команду отправить или сбросить аудио.
+In `openrouter` mode, the backend uses a simple RMS threshold and a 700 ms pause to collect segments of up to 12 seconds. It uses neither full VAD nor the Gemini Live protocol, so noise can affect segmentation. The server sends each completed segment as a separate STT request and the resulting text as a separate request to the text model. You can manually close the current segment with `{ "type": "input_audio_buffer.commit" }` while keeping the socket open. In Whisper mode, Whisper VAD determines segment boundaries. Treat `speech_started` and `speech_stopped` as UI indicators rather than instructions to send or discard audio.
 
-Прямой диагностический режим принимает до четырёх реплик одновременно с учётом обрабатываемой. Если очередь заполнена, новая реплика не принимается и приходит `error`; нужно дождаться ответа и повторить реплику. Восстановления этой очереди после разрыва нет: для надёжной доставки используйте `/api/assistant/live` из пакетного контракта.
+The direct diagnostic mode accepts up to four concurrent utterances, including the one being processed. When the queue fills, a new utterance is rejected and the server emits `error`. Wait for the response and repeat the utterance. This queue cannot be restored after a disconnect. Use `/api/assistant/live` from the packet protocol for reliable delivery.
 
-### Остановка записи
+### Stopping a recording
 
-1. Остановить захват микрофона.
-2. В режиме Whisper отправить короткий хвост тишины в том же PCM16 формате, чтобы STT закрыл последнюю фразу. В прямом режиме хвост не обязателен: `stop` завершает оставшийся аудиофрагмент сразу.
-3. Отправить `{ "type": "stop" }`.
-4. Продолжать принимать серверные события до `session_done` или закрытия WebSocket.
+1. Stop microphone capture.
+2. In Whisper mode, send a short tail of silence in the same PCM16 format so STT can close the last phrase. In direct mode, the tail is optional because `stop` immediately closes the remaining audio segment.
+3. Send `{ "type": "stop" }`.
+4. Continue receiving server events until `session_done` or until the WebSocket closes.
 
-После `stop` аудио больше не отправлять. Соединение завершает backend; для следующей записи открыть новое.
+Send no more audio after `stop`. The backend closes the connection. Open a new connection for the next recording.
 
-## Обработка серверных событий
+## Handling server events
 
-| `type` | Действие frontend |
+| `type` | Frontend action |
 | --- | --- |
-| `ready` | Перейти в `listening`, начать захват и отправку аудио. |
-| `speech_started` | Показать индикатор «Слушаю речь». |
-| `speech_stopped` | Показать индикатор обработки аудиофрагмента. |
-| `transcript_delta` | Создать/обновить черновик реплики по `item_id`, дописав `text`. |
-| `transcript` | Заменить черновик с тем же `item_id` полным `text`; добавить эту фразу в клиентскую историю пользователя. |
-| `assistant_started` | Создать пустую реплику ассистента и начать накапливать ответ. |
-| `assistant_token` | Дописать `text` к активной реплике ассистента. |
-| `assistant_done` | Зафиксировать собранный ответ в истории; показать, что ответ готов. |
-| `session_done` | Закрыть UI-сессию записи и вернуть кнопку в исходное состояние. |
-| `error` | Остановить микрофон, показать `message`, завершить текущую запись. |
-| `tool_call`, `tool_result` | События действий агента; можно показать как статус выполнения действия. |
-| `approval_required` | Показать пользователю действие и дождаться решения. |
+| `ready` | Enter `listening`, then start capturing and sending audio. |
+| `speech_started` | Show a listening indicator. |
+| `speech_stopped` | Show that the audio segment is being processed. |
+| `transcript_delta` | Create or update the draft turn for `item_id` by appending `text`. |
+| `transcript` | Replace the draft with the same `item_id` with the complete `text`, then add it to the client-side user history. |
+| `assistant_started` | Create an empty assistant turn and start accumulating the response. |
+| `assistant_token` | Append `text` to the active assistant turn. |
+| `assistant_done` | Save the assembled response in history and show that it is ready. |
+| `session_done` | Close the recording session in the UI and reset the button. |
+| `error` | Stop the microphone, show `message`, and end the current recording. |
+| `tool_call`, `tool_result` | Agent action events. Optionally show action progress. |
+| `approval_required` | Show the action to the user and wait for a decision. |
 
-`transcript_delta` приходит только в режиме Whisper. Финальный `transcript` приходит и в режиме Whisper, и в прямом режиме `openrouter`. В прямом режиме это целая распознанная фраза после обработки аудиофрагмента; промежуточные слова не транслируются. У разных речевых отрезков разные `item_id`. Все `transcript_delta` для одного ID накапливаются в одной реплике; `transcript` для этого ID заменяет черновой текст финальным. Не создавать отдельное сообщение на каждый delta.
+`transcript_delta` is sent only in Whisper mode. The final `transcript` is sent in Whisper and in direct `openrouter` mode. Direct mode returns the complete recognized phrase after processing the audio segment without streaming intermediate words. Different speech segments have different `item_id` values. Collect all `transcript_delta` events for an ID into one turn, then replace the draft with the final `transcript` for that ID. Do not create a separate message for each delta.
 
-В режиме Whisper, если пришёл `approval_required`, клиент отправляет по этому же WebSocket ответ:
+In Whisper mode, respond to `approval_required` on the same WebSocket.
 
 ```json
-{ "type": "tool.approval", "id": "<id из approval_required>", "approved": true }
+{ "type": "tool.approval", "id": "<id from approval_required>", "approved": true }
 ```
 
-При отказе отправить `"approved": false`. `id` нужно вернуть без изменений. До решения пользователя обработка действия приостановлена. Перед отправкой сообщения нужно явно показать адресата и текст из `arguments` и запросить подтверждение; не подтверждать отправку автоматически.
+To reject, send `"approved": false`. Return the `id` unchanged. Action processing pauses pending the user's decision. Before sending a message, explicitly show the recipient and the text from `arguments` and request confirmation. Never approve sending automatically.
 
-Для каждого `assistant_started` создаётся новый ответ. `assistant_token` относится к текущему ответу до `assistant_done`. Фразы и ответы могут чередоваться: не считать транскрипт новой записью только потому, что в это время ещё стримится предыдущий ответ.
+Create a new response for each `assistant_started`. Subsequent `assistant_token` events belong to that response until `assistant_done`. User phrases and responses can interleave. A transcript does not indicate a new recording just because the previous response is still streaming.
 
-### Последовательность остановки
+### Stop sequence
 
 ```text
-Клиент → configure
-Сервер → ready
-Клиент → input_audio_buffer.append × N
-Сервер → speech_started / speech_stopped
-Сервер → transcript_delta (только Whisper), transcript (Whisper или после обработки аудио OpenRouter)
-Сервер → assistant_started / assistant_token × N / assistant_done
-Клиент → stop (в Whisper предварительно тишина PCM16)
-Сервер → assistant_* для последнего фрагмента; transcript только в Whisper
-Сервер → session_done, закрывает WebSocket
+Client → configure
+Server → ready
+Client → input_audio_buffer.append × N
+Server → speech_started / speech_stopped
+Server → transcript_delta (Whisper only), transcript (Whisper or after OpenRouter audio processing)
+Server → assistant_started / assistant_token × N / assistant_done
+Client → stop (send PCM16 silence first in Whisper mode)
+Server → assistant_* for the last segment, transcript only in Whisper mode
+Server → session_done, then closes the WebSocket
 ```
 
-## Ошибки и восстановление
+## Errors and recovery
 
-Ошибка приходит JSON-событием:
+Errors arrive as JSON events.
 
 ```json
-{ "type": "error", "message": "Человекочитаемое описание ошибки" }
+{ "type": "error", "message": "Human-readable error description" }
 ```
 
-Показать `message`, остановить локальный захват микрофона и перевести интерфейс в состояние ошибки. После ошибки сервер может сразу закрыть сокет. `session_done` — штатное завершение, обычно с кодом закрытия `1000`; при ошибке возможны коды `1008`, `1009` или `1011`. Обработчик `close` должен в любом случае освобождать микрофон и аудио-ресурсы.
+Show `message`, stop local microphone capture, and put the UI into the error state. The server may immediately close the socket after an error. `session_done` indicates a normal finish, usually with close code `1000`. Errors can close the socket with `1008`, `1009`, or `1011`. The `close` handler must always release the microphone and audio resources.
 
-## Авторизация Telegram (WebSocket, режим Whisper)
+## Telegram authorization over WebSocket in Whisper mode
 
-В режиме `AUDIO_BACKEND=whisper` Telegram-вход проходит через отдельные JSON-команды по тому же WebSocket `/api/voice/live`; микрофон для входа не нужен. Эти сообщения можно отправлять до `configure`, поэтому экран настроек может авторизоваться независимо от голосовой сессии.
+With `AUDIO_BACKEND=whisper`, Telegram sign-in uses separate JSON commands on the same `/api/voice/live` WebSocket. Sign-in does not require a microphone. The client can send these messages before `configure`, so the settings screen can authorize independently of a voice session.
 
-Проверить конфигурацию backend и, при наличии, состояние токена:
+Check the backend configuration and the token status, if a token is available.
 
 ```json
 { "type": "telegram.auth.status", "session_token": "..." }
 ```
 
-`session_token` необязателен. Backend вернёт `telegram.auth.status` с `configured`, `authorized` и `user`; без токена `authorized` будет `false`.
+`session_token` is optional. The backend returns `telegram.auth.status` with `configured`, `authorized`, and `user`. Without a token, `authorized` is `false`.
 
-Запросить код Telegram:
+Request a Telegram code.
 
 ```json
 { "type": "telegram.auth.send_code", "phone": "+79990000000" }
 ```
 
-Ответ:
+The server returns the following response.
 
 ```json
 { "type": "telegram.auth.code_sent", "challenge_id": "...", "delivery": "telegram_app" }
 ```
 
-`delivery` может быть `telegram_app`, `email` или `sms`.
+`delivery` can be `telegram_app`, `email`, or `sms`.
 
-Передать код:
+Send the code.
 
 ```json
 { "type": "telegram.auth.verify_code", "challenge_id": "...", "code": "12345" }
 ```
 
-Если включена двухэтапная проверка, backend вернёт `telegram.auth.password_required` с тем же `challenge_id`. Повторите проверку с паролем:
+If two-step verification is enabled, the backend returns `telegram.auth.password_required` with the same `challenge_id`. Retry verification with the password.
 
 ```json
 { "type": "telegram.auth.verify_code", "challenge_id": "...", "code": "12345", "password": "..." }
 ```
 
-После входа backend отправляет:
+After sign-in, the backend sends the following event.
 
 ```json
 {
@@ -252,19 +252,19 @@ export type TelegramUser = {
 }
 ```
 
-Клиент сохраняет `session_token` в защищённом хранилище приложения. Это токен доступа к Telegram-аккаунту; не писать его в логи и не передавать в URL. Сам MTProto StringSession остаётся на backend и в БД хранится зашифрованным. Bearer token действует 30 дней, после чего пользователь проходит авторизацию заново.
+Save `session_token` in secure app storage. It grants access to the Telegram account, so keep it out of logs and URLs. The MTProto StringSession remains on the backend and is encrypted in the database. The Bearer token is valid for 30 days, after which the user must sign in again.
 
-При подключении голосовой сессии передать `telegram_session_token` в `configure`. Для следующей сессии клиент повторно передаёт его. При отсутствии токена голосовой диалог работает без Telegram-действий.
+When connecting a voice session, send `telegram_session_token` in `configure`. Send it again for each subsequent session. Without a token, voice dialogue still works without Telegram actions.
 
-Для выхода отправить `{ "type": "telegram.auth.logout", "session_token": "..." }`; ответ — `telegram.auth.disconnected`. Любая ошибка авторизации приходит как `telegram.auth.error` с полем `message`.
+To log out, send `{ "type": "telegram.auth.logout", "session_token": "..." }`. The server responds with `telegram.auth.disconnected`. Authorization errors arrive as `telegram.auth.error` with a `message` field.
 
-## Авторизация Telegram (HTTP)
+## Telegram authorization over HTTP
 
-Для экранов и клиентов, которым удобнее обычный HTTP flow, есть те же auth-операции. При входе bearer-токен передаётся в JSON-ответе verify; для защищённых запросов ниже используется `Authorization: Bearer <session_token>`.
+The same authorization operations are available for screens and clients using HTTP. The verify endpoint returns the Bearer token in a JSON response. For protected requests below, send `Authorization: Bearer <session_token>`.
 
 ### `GET /api/telegram/status`
 
-Без токена возвращает, настроены ли Telegram API credentials и `authorized: false`. С токеном в `Authorization` показывает его аккаунт.
+Without a token, the endpoint reports whether Telegram API credentials are configured and returns `authorized: false`. With a token in `Authorization`, it shows the associated account.
 
 ```json
 {
@@ -280,8 +280,8 @@ export type TelegramUser = {
 { "phone": "+79990000000" }
 ```
 
-Ответ: `{ "status": "code_sent", "challenge_id": "...", "delivery": "telegram_app" }`.
-`delivery` может быть `telegram_app`, `email` или `sms`.
+The response is `{ "status": "code_sent", "challenge_id": "...", "delivery": "telegram_app" }`.
+`delivery` can be `telegram_app`, `email`, or `sms`.
 
 ### `POST /api/telegram/auth/verify-code`
 
@@ -289,76 +289,76 @@ export type TelegramUser = {
 { "challenge_id": "...", "code": "12345" }
 ```
 
-Для 2FA сервер ответит `{ "status": "password_required", "challenge_id": "..." }`; повторите запрос, добавив `password`. Успешный ответ содержит `status: "authorized"`, `session_token` и `user`.
+When 2FA is required, the server returns `{ "status": "password_required", "challenge_id": "..." }`. Retry the request with `password`. A successful response includes `status: "authorized"`, `session_token`, and `user`.
 
 ### `DELETE /api/telegram/session`
 
-Требует заголовок `Authorization: Bearer <session_token>`. Отзывает только эту сессию и возвращает `{ "status": "disconnected" }`.
+Requires the `Authorization: Bearer <session_token>` header. Revokes only this session and returns `{ "status": "disconnected" }`.
 
-## Ручные Telegram-действия (HTTP)
+## Manual Telegram actions over HTTP
 
-Эти ручки дают UI доступ к Telegram без голосовой команды. Все они требуют `Authorization: Bearer <session_token>`.
+These endpoints give the UI access to Telegram without a voice command. All require `Authorization: Bearer <session_token>`.
 
 ### `GET /api/telegram/dialogs?limit=100`
 
-Список последних диалогов аккаунта. `limit` от 1 до 200, по умолчанию 100.
+Lists the account's recent chats. `limit` ranges from 1 to 200 and defaults to 100.
 
 ```json
 [
-  { "id": "-1001234567890", "title": "Новости", "username": "news", "type": "channel" },
+  { "id": "-1001234567890", "title": "News", "username": "news", "type": "channel" },
   { "id": "123456789", "title": "Alex", "username": "alex", "type": "user" }
 ]
 ```
 
 ### `GET /api/telegram/search?q=alex&limit=20`
 
-Поиск чатов, групп, каналов и контактов. `q` обязателен (от 2 символов), `limit` от 1 до 50. Результат — массив объектов диалога с `id`, `title`, опциональным `username` и `type`.
+Searches chats, groups, channels, and contacts. `q` is required and must contain at least 2 characters. `limit` ranges from 1 to 50. The response is an array of chat objects with `id`, `title`, optional `username`, and `type`.
 
 ### `GET /api/telegram/messages/recent?chats=news&chats=team&limit=20`
 
-Загрузить последние сообщения из 1–10 диалогов. `chats` можно повторять или передать список через запятую; `limit` от 1 до 50 на каждый диалог. Результат содержит массив объектов `{ chat, messages }`, где сообщение имеет `id`, `date`, `text` и опциональный `senderId`. Не найденные или неоднозначные диалоги возвращаются отдельным элементом с `error` и возможными `candidates`.
+Retrieves recent messages from 1–10 chats. Repeat `chats` or pass a comma-separated list. `limit` ranges from 1 to 50 per chat. The response is an array of `{ chat, messages }` objects. Each message has `id`, `date`, `text`, and optional `senderId`. Missing or ambiguous chats receive their own item with `error` and possible `candidates`.
 
 ### `POST /api/telegram/messages`
 
-Для обычной отправки из UI нужно показать пользователю адресата и текст и дождаться явного подтверждения. Затем отправить:
+For manual sending from the UI, show the recipient and text to the user and wait for explicit confirmation before sending the request.
 
 ```json
 {
   "recipient": "@alex",
-  "message": "Привет! Будешь сегодня?",
+  "message": "Hi! Will you be there today?",
   "confirmed": true
 }
 ```
 
-Успешный ответ: `{ "sent": true, "messageId": 43, "recipient": "@alex", "date": "2026-11-24T09:31:00.000Z" }`.
+A successful response is `{ "sent": true, "messageId": 43, "recipient": "@alex", "date": "2026-11-24T09:31:00.000Z" }`.
 
-## Команда без голоса по WebSocket
+## Text commands over WebSocket
 
-Если клиент уже открыл голосовой WebSocket, ручную текстовую команду можно отправить через тот же канал:
+If the client already has a voice WebSocket open, it can send a manual text command over the same channel.
 
 ```json
-{ "type": "input.text", "text": "Сделай выжимку последних сообщений из Новости и Команда" }
+{ "type": "input.text", "text": "Summarize the recent messages in News and Team." }
 ```
 
-В режиме Whisper она проходит через того же ассистента и инструменты, что и распознанная речь. Прямой аудиорежим поддерживает текстовый ответ на `input.text`, но не Telegram-действия и `tool.approval`. Backend не получает сырые enum/event-объекты EvenHub SDK. Клиент переводит жесты в семантические действия: остановить микрофон — отправить `stop`; отправить ручную команду — `input.text`; подтвердить/отклонить действие — `tool.approval`; открыть или просмотреть диалог — вызвать соответствующую HTTP-ручку. Точное назначение жестов на эти действия остаётся на клиенте, отдельный WebSocket для жестов не нужен.
+In Whisper mode, the same assistant and tools handle both text commands and recognized speech. Direct audio mode supports text responses to `input.text` without Telegram actions or `tool.approval`. The backend does not receive raw EvenHub SDK enums or event objects. Map gestures to semantic actions in the client. Send `stop` to stop the microphone, `input.text` to issue a manual command, and `tool.approval` to confirm or reject an action. Call the relevant HTTP endpoint to open or view a chat. The client chooses which gestures trigger these actions and can use the existing WebSocket.
 
-При отправке `input.text` клиент сразу отображает эту реплику и добавляет её в локальную историю; сервер вернёт события ответа ассистента, но отдельное событие `transcript` для ручного текста не отправляет.
+After sending `input.text`, display that turn immediately and add it to local history. The server returns assistant response events without a separate `transcript` for the manual input.
 
-## Рекомендуемый порядок общения клиента с backend
+## Recommended client workflow
 
-Для прямого аудио: проверьте `GET /api/health`, откройте `/api/voice/live`, отправьте `configure`, дождитесь `ready`, передавайте PCM-фреймы и показывайте `assistant_token` до `assistant_done`. При остановке отправьте `stop` и дождитесь `session_done`. Для сессий очков с авторизацией, сохранением и reconnect используйте [пакетный протокол](assistant-packets-api.md).
+For direct audio, check `GET /api/health`, open `/api/voice/live`, send `configure`, and wait for `ready`. Send PCM frames and display `assistant_token` updates until `assistant_done`. When stopping, send `stop` and wait for `session_done`. For authenticated glasses sessions with persistence and reconnect recovery, use the [packet protocol](assistant-packets-api.md).
 
-Следующий порядок Telegram-команд по голосовому WebSocket относится к режиму **Whisper**; в прямом режиме используйте сохранённые ручные HTTP-ручки Telegram:
+The following Telegram workflow over the voice WebSocket applies to **Whisper** mode. In direct mode, use the existing manual Telegram HTTP endpoints.
 
-1. При запуске вызвать `GET /api/telegram/status` или отправить `telegram.auth.status` по WebSocket. Если Telegram не авторизован, отправить `telegram.auth.send_code`, затем `telegram.auth.verify_code` и сохранить выданный `session_token` в защищённом хранилище.
-2. Для live-режима открыть `/api/voice/live`, отправить `configure` с историей и `telegram_session_token`, дождаться `ready` и только после этого начать микрофон.
-3. Для голоса отправлять аудиофреймы; в прямом режиме сервер собирает их в целый фрагмент и только затем отправляет модели. Для ручной команды без аудио отправить `input.text` в ту же сессию. Обновлять UI по транскрипции, `assistant_token` и `assistant_done`.
-4. Для просмотра диалогов или истории вызывать HTTP GET с `Authorization: Bearer <session_token>`. Для ручной отправки вызвать `POST /api/telegram/messages` только после явного подтверждения в UI.
-5. Если ассистент просит подтвердить Telegram-отправку, показать адресата и текст, затем вернуть `tool.approval` с тем же `id`. Жест подтверждения/отклонения на клиенте вызывает этот шаг.
+1. On startup, call `GET /api/telegram/status` or send `telegram.auth.status` over WebSocket. If Telegram is not authorized, send `telegram.auth.send_code`, then `telegram.auth.verify_code`, and store the returned `session_token` securely.
+2. For live mode, open `/api/voice/live` and send `configure` with history and `telegram_session_token`. Wait for `ready` before starting the microphone.
+3. Send audio frames for voice input. In direct mode the server assembles them into a complete segment before calling the model. For a text command, send `input.text` in the same session. Update the UI from transcription events, `assistant_token`, and `assistant_done`.
+4. To view chats or history, use HTTP GET with `Authorization: Bearer <session_token>`. To send manually, call `POST /api/telegram/messages` only after explicit confirmation in the UI.
+5. If the assistant requests approval for a Telegram message, show the recipient and text, then return `tool.approval` with the same `id`. The client's confirm or reject gesture triggers this step.
 
-Для ручных HTTP-запросов используйте базовый URL backend. Запросы с JSON должны иметь `Content-Type: application/json`; защищённые запросы также передают `Authorization: Bearer <session_token>`. При ошибке сервер возвращает стандартный NestJS JSON с `statusCode` и `message`; показывайте `message` пользователю.
+Use the backend base URL for manual HTTP requests. JSON requests must include `Content-Type: application/json`. Protected requests also require `Authorization: Bearer <session_token>`. On error, the server returns standard NestJS JSON with `statusCode` and `message`. Display `message` to the user.
 
-## Небольшой пример клиентского обработчика
+## Example client handler
 
 ```ts
 const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/voice/live`);
@@ -400,21 +400,21 @@ ws.onmessage = ({ data }) => {
 };
 ```
 
-`startMicrophone`, обновление DOM и хранение текущего текста здесь намеренно оставлены frontend-реализации.
+The frontend supplies `startMicrophone`, DOM updates, and storage for the current text.
 
-## Остальные endpoints
+## Other endpoints
 
-Для запуска frontend можно использовать `GET /api/health`; он возвращает `status`, `openrouterConfigured`, `audioBackend`, `defaultModel` и `whisperEndpoint` (`null` для прямого режима). `openrouterConfigured` подтверждает наличие ключа, а не его валидность или доступность внешнего сервиса. Основной голосовой сценарий использует только WebSocket. `POST /api/voice` для загрузки готового файла и SSE в первом frontend-сценарии не требуется.
+Use `GET /api/health` when starting the frontend. It returns `status`, `openrouterConfigured`, `audioBackend`, `defaultModel`, and `whisperEndpoint` (`null` in direct mode). `openrouterConfigured` indicates that a key is set and does not validate it or check upstream availability. The main voice workflow uses WebSocket only. The initial frontend scenario does not need `POST /api/voice` for file uploads and SSE.
 
 
-В режиме `AUDIO_BACKEND=openrouter` WAV/MP3 отправляется в OpenRouter STT (по умолчанию `elevenlabs/scribe-v2`), а распознанный текст — в текстовую модель OpenRouter. В режиме Whisper транскрипцию выполняет локальный сервис. Для HTTP `POST /api/voice` оба режима возвращают SSE `transcript` (распознанная реплика), затем `token`, `done` или `error`; OpenRouter STT поддерживает WAV/MP3, остальные кодеки доступны только в режиме локального Whisper. Это пакетная обработка фрагмента, не потоковое распознавание по мере прихода микрофонных фреймов.
+With `AUDIO_BACKEND=openrouter`, the backend sends WAV or MP3 to OpenRouter STT (`elevenlabs/scribe-v2` by default), then passes the transcript to the OpenRouter text model. In Whisper mode, the local service transcribes audio. For HTTP `POST /api/voice`, both modes send an SSE `transcript` event with the recognized phrase followed by `token`, `done`, or `error` events. OpenRouter STT supports WAV and MP3. Other codecs are available only in local Whisper mode. The server transcribes a complete segment instead of streaming speech recognition as microphone frames arrive.
 
-## Входящие Telegram-сообщения на очках
+## Incoming Telegram messages on glasses
 
-Клиент передаёт bearer-токен привязанного устройства. Базовый путь — `/api/glasses/telegram-notifications`.
+Send the paired device's Bearer token. The base path is `/api/glasses/telegram-notifications`.
 
-- `GET /` возвращает до 30 открытых уведомлений из разрешённых личных и групповых чатов. Для обработанного голосового сообщения поле `text` содержит расшифровку. Элементы содержат идентификатор, отправителя, текст, `revision` и массив `quick_replies`. Бэкенд ставит генерацию в очередь при получении текста или расшифровки. Пока идёт генерация, массив пуст.
-- `GET /stream` передаёт элементы как SSE-события `telegram.message`. При переподключении клиент объединяет повторные события по `id`.
-- `POST /:id/options` с пустым объектом возвращает сохранённые варианты или ожидает завершения генерации. При временной недоступности возвращает HTTP 503. Для основного ответа и альтернатив бэкенд передаёт модели до 16 примеров исходящих сообщений владельца из этого диалога. При скудной истории модель получает инструкцию использовать нейтральный тон. Ответ содержит идентификатор черновика `id`, основной текст и массив `options` для выбора.
-- После выбора пользователя `POST /:id/reply` принимает `{quick_reply, revision}` или `{draft_id, text}`. При неопределённом результате повторяют тот же запрос с тем же текстом.
-- `POST /:id/dismiss` скрывает уведомление.
+- `GET /` returns up to 30 open notifications from authorized private and group chats. For a processed voice message, `text` contains the transcript. Items contain an ID, sender, text, `revision`, and a `quick_replies` array. The backend queues reply generation when it receives text or a transcript. The array is empty while generation runs.
+- `GET /stream` emits items as `telegram.message` SSE events. After reconnecting, merge repeated events by `id`.
+- `POST /:id/options` with an empty object returns saved options or waits for generation. It returns HTTP 503 when temporarily unavailable. For the main reply and alternatives, the backend gives the model up to 16 examples of the owner's outgoing messages in that chat. If little history is available, the prompt asks for a neutral tone. The response contains draft `id`, the main text, and an `options` array.
+- After the user chooses, `POST /:id/reply` accepts `{quick_reply, revision}` or `{draft_id, text}`. If the outcome is unknown, repeat the same request with the same text.
+- `POST /:id/dismiss` hides the notification.

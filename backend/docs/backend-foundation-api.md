@@ -1,30 +1,30 @@
-# Backend переговорного ассистента: аккаунты, очки и встречи
+# Negotiation assistant backend: accounts, glasses, and meetings
 
-> HTTP и WebSocket API для очков и отдельно развёрнутого клиентского приложения. Локальный сервер можно проверить командой `curl --fail http://localhost:8000/api/health`. Сквозную проверку встречи запускает `npm run smoke:meeting -- --local --next-hint` после сборки сервера. [Локальный запуск](../README.md#локальный-запуск-nestjs)
+> HTTP and WebSocket API for the glasses and a separately deployed client. Check the local server with `curl --fail http://localhost:8000/api/health`. After building the server, run `npm run smoke:meeting -- --local --next-hint` for an end-to-end meeting check. [Run NestJS locally](../README.md#run-nestjs-locally)
 
-Основной голосовой путь: аудиофреймы → собранный речевой фрагмент → OpenRouter STT → текстовая модель OpenRouter → текст на очках. STT-модель задаётся серверной переменной `OPENROUTER_STT_MODEL`, по умолчанию `elevenlabs/scribe-v2`; локальный Whisper для этого пути не используется. Фреймы обрабатываются пакетом после commit, промежуточной транскрипции нет. Общий контракт аудио и восстановления — [пакетный WebSocket](assistant-packets-api.md).
+The main voice path assembles audio frames into a speech segment, transcribes it through OpenRouter STT, and sends the transcript to an OpenRouter text model for display on the glasses. The server's `OPENROUTER_STT_MODEL` defaults to `elevenlabs/scribe-v2`. This path uses OpenRouter rather than local Whisper. The server processes a batch of frames after commit, with no interim transcription. See the [packet WebSocket contract](assistant-packets-api.md) for audio transport and recovery.
 
-Контракт охватывает аккаунт, привязку очков, встречи, материалы, подготовку briefing, live-сессию, отчёт и черновик следующей встречи. Briefing учитывает индекс загруженных материалов, выбранные MCP-источники и подтверждённую историю по выбранному человеку.
+This contract covers accounts, glasses pairing, meetings, materials, briefing generation, live sessions, reports, and drafts for the next meeting. A briefing uses the index of uploaded materials, selected MCP sources, and confirmed history for the selected person.
 
-Авторизация аккаунта продукта защищает новые маршруты из этого документа. Существующие `/api/voice`, `/api/voice/live` и Telegram-маршруты сохраняют прежний режим доступа и протокол.
+Product account authentication protects the new routes in this document. The existing `/api/voice`, `/api/voice/live`, and Telegram routes retain their previous access rules and protocol.
 
-Базовый URL для разработки: `http://localhost:8000`. JSON-запросы: `Content-Type: application/json`. В production использовать HTTPS. Результаты — JSON. Ошибки NestJS содержат `statusCode`, `message` и в отдельных случаях машинный `code`. HTTP-ответы получают серверный `X-Request-ID`. Даты и время передаются в ISO 8601 в UTC. Для событий календаря на весь день используются строки `YYYY-MM-DD`.
+The development base URL is `http://localhost:8000`. JSON requests use `Content-Type: application/json`. Use HTTPS in production. Responses are JSON. NestJS errors include `statusCode`, `message`, and a machine-readable `code` in some cases. HTTP responses include the server's `X-Request-ID`. Dates and times use ISO 8601 in UTC. All-day calendar events use `YYYY-MM-DD` strings.
 
-## Аккаунт кабинета
+## Workspace account
 
-### Вход из Telegram Mini App
+### Sign in from Telegram Mini App
 
-Основной фронт — Telegram Mini App. При первом входе backend создаёт пользователя по проверенному Telegram ID; при следующих входах возвращает того же пользователя.
+The primary frontend is the Telegram Mini App. On the first sign-in, the backend creates a user from the verified Telegram ID. Subsequent sign-ins return the same user.
 
 `POST /api/auth/telegram` (200):
 
 ```json
-{ "init_data": "<полная строка Telegram.WebApp.initData>" }
+{ "init_data": "<complete Telegram.WebApp.initData string>" }
 ```
 
-Передавайте именно `Telegram.WebApp.initData`, а не `initDataUnsafe`, `user_id` или отдельный JSON пользователя. Backend проверяет HMAC с `TELEGRAM_BOT_TOKEN`, подпись, `auth_date` (не старше 5 минут) и только затем читает пользователя. Если данные устарели, повторно откройте Mini App. [Проверка initData](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app).
+Send the complete `Telegram.WebApp.initData` value. The backend does not accept `initDataUnsafe`, `user_id`, or a separate user JSON object instead. It validates the HMAC with `TELEGRAM_BOT_TOKEN`, the signature, and an `auth_date` no more than five minutes old before reading the user. If the data is stale, reopen the Mini App. [Validate initData](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
 
-Ответ входа (для Telegram email может быть `null`):
+Sign-in response. For Telegram, the email can be `null`.
 
 ```json
 {
@@ -34,7 +34,7 @@
   "user": {
     "id": "<uuid>",
     "email": "user@example.com",
-    "name": "Андрей",
+    "name": "Andrey",
     "identities": [{ "provider": "telegram", "subject": "123456789", "email": null }],
     "preferences": {
       "language": "ru",
@@ -46,126 +46,126 @@
 }
 ```
 
-Клиент сохраняет токен в защищённом хранилище и передаёт `Authorization: Bearer usr_...`. Срок сессии — 30 дней; после истечения нужен повторный вход через Telegram или Google. В базе хранится SHA-256 токена. Маршруты регистрации и входа по паролю заменены провайдерным входом. Вход через Mini App не даёт MTProto-доступа к чатам: подключение Telegram-аккаунта из прежнего контракта — отдельная интеграция.
+The client stores the token in secure storage and sends `Authorization: Bearer usr_...`. The session lasts 30 days. After it expires, sign in again through Telegram or Google. The database stores a SHA-256 hash of the token. Provider sign-in replaces password registration and login routes. Mini App sign-in does not grant MTProto access to chats. Linking a Telegram account from the earlier contract is a separate integration.
 
-### Google: вход и привязка
+### Google sign-in and account linking
 
-1. В обычном браузере открыть отдельно развёрнутый веб-клиент и вызвать `POST /api/auth/google/start` без токена. Backend возвращает `authorization_url`, `flow_id`, `poll_token`, `expires_at`, `poll_interval_ms: 3000` и устанавливает HttpOnly browser cookie. Flow действует 10 минут.
-2. Открыть `authorization_url` в том же браузере (например, отдельной вкладкой). `poll_token` сохранить только на клиенте, начавшем вход; не передавать в URL.
-3. Google возвращает браузер на `GET /api/auth/google/callback`. Backend проверяет state, обменивает code с PKCE, проверяет Google ID token и nonce. Страница сообщает об окончании входа; токен приложения не попадает в URL.
-4. Исходный клиент опрашивает `POST /api/auth/google/result` с `{ "poll_token": "gpl_..." }`. Пока flow не готов, ответ `{ "status": "pending" }`. При завершении — `{ "status": "authorized", "access_token": "usr_...", "token_type": "Bearer", "expires_at": "...", "user": { ... } }`.
-5. Результат выдаётся один раз. Повторное получение — `{ "status": "delivered" }`; при потере результата начать вход заново. Ошибка OAuth приходит как `{ "status": "error", "message": "..." }`.
+1. Open the separately deployed web client in a regular browser and call `POST /api/auth/google/start` without a token. The backend returns `authorization_url`, `flow_id`, `poll_token`, `expires_at`, and `poll_interval_ms: 3000` and sets an HttpOnly browser cookie. The flow lasts 10 minutes.
+2. Open `authorization_url` in the same browser, for example in a separate tab. Keep `poll_token` only in the client that started sign-in and out of URLs.
+3. Google redirects the browser to `GET /api/auth/google/callback`. The backend validates state, exchanges the code using PKCE, and validates the Google ID token and nonce. The page reports that sign-in completed. The application token stays out of the URL.
+4. The original client polls `POST /api/auth/google/result` with `{ "poll_token": "gpl_..." }`. While the flow is incomplete, the response is `{ "status": "pending" }`. On completion, it is `{ "status": "authorized", "access_token": "usr_...", "token_type": "Bearer", "expires_at": "...", "user": { ... } }`.
+5. The result is delivered once. A subsequent request returns `{ "status": "delivered" }`. If the result was lost, start sign-in again. An OAuth error returns `{ "status": "error", "message": "..." }`.
 
-**Start, callback и result используют одну HttpOnly cookie с `SameSite=Lax`.** Размещайте HTTPS-клиент и API на одном сайте, например на `app.example.com` и `api.example.com`. Для разных origin одного сайта задайте `credentials: "include"` и разрешите origin клиента в `CORS_ORIGINS`. Если клиент и API на разных сайтах, браузер исключит эту cookie из фоновых запросов даже с `credentials: "include"`. В этом случае проксируйте `/api` через origin клиента и зарегистрируйте Google callback на этом же origin. Mini App и внешний браузер могут иметь разные cookie-хранилища: нельзя вызвать start внутри Telegram и передать только Google URL во внешний браузер. Google flow целиком начинается и завершается в браузерном кабинете; вход в тот же аккаунт из Mini App описан ниже.
+**Start, callback, and result use the same HttpOnly cookie with `SameSite=Lax`.** Host the HTTPS client and API on the same site, for example `app.example.com` and `api.example.com`. For different origins on the same site, set `credentials: "include"` and allow the client origin in `CORS_ORIGINS`. If the client and API are on different sites, the browser excludes the cookie from background requests even with `credentials: "include"`. In that case, proxy `/api` through the client origin and register the Google callback on that origin. The Mini App and an external browser may have separate cookie stores, so starting the flow in Telegram and forwarding only the Google URL will fail. The Google flow starts and finishes in the web workspace. The instructions below show how to sign in to the same account from the Mini App.
 
-Google-пользователь определяется по проверенному Google `sub`. Совпадение email не объединяет пользователей автоматически. Чтобы входить в существующий Telegram-аккаунт через Google, вызвать **`POST /api/auth/google/link` с текущим `usr_` токеном** и завершить тот же flow. Опрос результата для привязки должен использовать ту же пользовательскую сессию, которая начала flow.
+Google sign-in identifies users by the verified Google `sub`. Matching email addresses do not automatically merge users. To use Google to sign in to an existing Telegram account, call **`POST /api/auth/google/link` with the current `usr_` token** and complete the same flow. Poll the linking result with the same user session that started the flow.
 
-Для обратной привязки из Google-аккаунта вызвать `POST /api/auth/telegram/link` с текущим `usr_` токеном и `{ "init_data": "..." }`. Ответ — обычный auth-envelope. Если провайдер уже привязан к другому пользователю, вернётся 409; данные встреч не переносятся и не сливаются автоматически. `GET /api/me` возвращает список `identities`.
+To link in the other direction from a Google account, call `POST /api/auth/telegram/link` with the current `usr_` token and `{ "init_data": "..." }`. The response is the standard authentication envelope. If the provider is already linked to another user, the response is 409. Meeting data is not moved or merged automatically. `GET /api/me` returns the list of `identities`.
 
-### Подключение Google Calendar
+### Connect Google Calendar
 
-Войти через Google и разрешить доступ к календарю — отдельные действия. Пользователь Telegram может подключить Google к тому же аккаунту; пользователь Google подтверждает дополнительные Calendar scopes.
+Google sign-in and permission to access Calendar are separate actions. A Telegram user can connect Google to the same account, and a Google user approves the additional Calendar scopes.
 
-- `POST /api/integrations/google-calendar/connect` с `usr_` токеном — начало OAuth flow с `openid email profile` и `https://www.googleapis.com/auth/calendar.events.readonly`, offline access. Ответ и callback такие же, как для входа Google.
-- `POST /api/auth/google/result` с poll token и **той же пользовательской сессией**, которая начала подключение, возвращает `{ "status": "connected", "google_calendar": { "connected": true, "email": "...", "scopes": ["..."], "connected_at": "..." } }`.
-- `GET /api/integrations/google-calendar/status` с `usr_` токеном — статус подключения и сохранённые разрешения.
-- `DELETE /api/integrations/google-calendar` с `usr_` токеном — удалить сохранённые backend-учётные данные. Привязка Google как способа входа сохраняется. Для полного отзыва разрешений пользователь может удалить доступ приложения в аккаунте Google.
+- `POST /api/integrations/google-calendar/connect` with a `usr_` token starts the OAuth flow with `openid email profile`, `https://www.googleapis.com/auth/calendar.events.readonly`, and offline access. The response and callback match Google sign-in.
+- `POST /api/auth/google/result` with the poll token and **the same user session** that started the connection returns `{ "status": "connected", "google_calendar": { "connected": true, "email": "...", "scopes": ["..."], "connected_at": "..." } }`.
+- `GET /api/integrations/google-calendar/status` with a `usr_` token returns the connection status and stored permissions.
+- `DELETE /api/integrations/google-calendar` with a `usr_` token deletes the stored backend credentials. Google remains linked as a sign-in method. To revoke all permissions, remove the application's access from the Google account.
 
-Фронт получает только статус подключения. Backend шифрует refresh token с помощью `GOOGLE_TOKEN_ENCRYPTION_KEY` и получает access token для запроса к Calendar в памяти. Обычное подключение календаря запрашивает право чтения. При явной публикации доступна отдельная авторизация с правом записи событий своего календаря. [Google OAuth server flow](https://developers.google.com/identity/protocols/oauth2/web-server).
+The frontend receives only connection status. The backend encrypts the refresh token with `GOOGLE_TOKEN_ENCRYPTION_KEY` and obtains the Calendar request's access token in memory. Connecting Calendar ordinarily requests read access. Explicitly publishing events uses a separate authorization with permission to write to the user's calendar. [Google OAuth server flow](https://developers.google.com/identity/protocols/oauth2/web-server)
 
-### Чтение событий календаря
+### Read calendar events
 
-`GET /api/integrations/google-calendar/events` с `usr_` читает основной календарь текущего пользователя. Необязательные параметры `time_min` и `time_max` — RFC 3339 с часовым поясом. По умолчанию диапазон начинается сейчас и длится 7 дней. Максимум 90 дней. `time_zone` — имя IANA, например `Europe/Moscow`. `limit` от 1 до 100, по умолчанию 30.
+`GET /api/integrations/google-calendar/events` with a `usr_` token reads the current user's primary calendar. Optional `time_min` and `time_max` values are RFC 3339 timestamps with a time zone. The default range starts now and spans seven days, with a maximum of 90 days. `time_zone` is an IANA name such as `Europe/Moscow`. `limit` ranges from 1 to 100 and defaults to 30.
 
-Ответ 200 содержит `status`, `events`, `next_page_token`, `time_min`, `time_max`, `time_zone`. `status` принимает `ready`, `not_connected`, `reauthorization_required` или `unavailable`. При `reauthorization_required` повторите OAuth-подключение календаря, затем исходный запрос. Для следующей страницы передайте `page_token=next_page_token` и сохраните обе границы из ответа первой страницы, исходные `time_zone` и `limit`.
+The 200 response includes `status`, `events`, `next_page_token`, `time_min`, `time_max`, and `time_zone`. `status` is `ready`, `not_connected`, `reauthorization_required`, or `unavailable`. For `reauthorization_required`, repeat the Calendar OAuth connection and then retry the original request. For the next page, send `page_token=next_page_token` and retain both time bounds from the first response and the original `time_zone` and `limit`.
 
-У события есть `id`, `title`, `start`, `end`, `all_day`, `time_zone`, `status`, `updated_at`, `organizer_email`, `attendee_emails`. `title`, `time_zone`, `updated_at` и `organizer_email` могут быть `null`. Временные события используют UTC, события на весь день используют даты `YYYY-MM-DD` и исключающую дату `end`. Каждая выдача читает актуальные данные, разворачивает повторяющиеся события и пропускает отменённые.
+Each event includes `id`, `title`, `start`, `end`, `all_day`, `time_zone`, `status`, `updated_at`, `organizer_email`, and `attendee_emails`. `title`, `time_zone`, `updated_at`, and `organizer_email` may be `null`. Timed events use UTC, and all-day events use `YYYY-MM-DD` dates with an exclusive `end` date. Each request reads current data, expands recurring events, and skips canceled ones.
 
-### Переход из Telegram во внешний браузер для Google
+### Switch from Telegram to an external browser for Google
 
-1. Из авторизованного Mini App вызвать `POST /api/auth/browser-handoff` с `usr_` токеном. Ответ 201: `{ "code": "ABCD-EFGH-JKLM", "expires_at": "..." }`.
-2. Показать пользователю код входа и открыть **URL отдельно развёрнутого клиента без секретов** во внешнем браузере. Пользователь вводит код в кабинете самостоятельно. Код даёт доступ к аккаунту: его нельзя публиковать, пересылать или добавлять в URL/аналитику.
-3. Браузер вызывает `POST /api/auth/browser-handoff/claim` с `{ "code": "ABCD-EFGH-JKLM" }` без bearer-токена. Ответ 200 — стандартный auth-envelope с новым `usr_` токеном того же пользователя.
-4. В этом браузере с новой сессией начать `POST /api/integrations/google-calendar/connect` (или Google link). Завершить callback и result с той же сессией и browser cookie.
-5. При возврате в Telegram исходная сессия остаётся активной. Mini App обновляет `GET /api/integrations/google-calendar/status` и видит подключённый к тому же пользователю календарь.
+1. From the authenticated Mini App, call `POST /api/auth/browser-handoff` with a `usr_` token. The response is 201 with `{ "code": "ABCD-EFGH-JKLM", "expires_at": "..." }`.
+2. Show the user the sign-in code and open the **separately deployed client URL without secrets** in an external browser. The user enters the code in the workspace. The code grants account access. Keep it out of public posts, messages, URLs, and analytics.
+3. The browser calls `POST /api/auth/browser-handoff/claim` with `{ "code": "ABCD-EFGH-JKLM" }` and no bearer token. The 200 response is the standard authentication envelope with a new `usr_` token for the same user.
+4. In that browser, use the new session to call `POST /api/integrations/google-calendar/connect` or start Google linking. Finish callback and result with the same session and browser cookie.
+5. On return to Telegram, the original session remains active. The Mini App refreshes `GET /api/integrations/google-calendar/status` and sees Calendar connected to the same user.
 
-Код действует 2 минуты, одноразовый, хранится в виде SHA-256 и связан с исходной действующей сессией. При неверном/истёкшем/использованном коде — 401; при потере результата выдать новый код. Создание: 5/мин на пользователя; получение: 5/мин/IP. Очки не могут создавать такие коды. Выход из Mini App до использования кода отменяет возможность его применить; уже созданная браузерная сессия отзывается отдельно своим logout.
+The single-use code lasts two minutes, is stored as a SHA-256 hash, and is tied to the original active session. An invalid, expired, or used code returns 401. If the result was lost, issue a new code. Creation is limited to five per minute per user and claiming to five per minute per IP. Glasses cannot create these codes. Logging out of the Mini App before using the code invalidates it. An existing browser session has its own logout.
 
-- `GET /api/me` — текущий пользователь с настройками; 200.
-- `POST /api/auth/logout` — отзывает текущую сессию; 200 `{ "status": "logged_out" }`. Другие входы остаются активными.
-- `PATCH /api/me/preferences` — частичное изменение настроек; 200, возвращает полный объект preferences.
+- `GET /api/me` returns the current user with preferences, with status 200.
+- `POST /api/auth/logout` revokes the current session and returns 200 `{ "status": "logged_out" }`. Other sign-ins remain active.
+- `PATCH /api/me/preferences` partially updates preferences and returns the full preferences object with status 200.
 
 ```json
 { "language": "en", "hint_frequency": "on_demand", "retain_transcript": true, "time_zone": "Europe/Moscow" }
 ```
 
-Допустимые настройки: `language` — `ru|en`; `hint_frequency` — `rare|normal|on_demand`; `hint_types` — массив категорий из примера; `retain_transcript` — boolean. Поля встреч наследуют настройки аккаунта при создании и затем меняются отдельно. Подробнее о применении `retain_transcript` см. [политику хранения](#политика-хранения).
+Allowed preferences are `ru|en` for `language`, `rare|normal|on_demand` for `hint_frequency`, an array of the example categories for `hint_types`, and a boolean for `retain_transcript`. Meetings inherit account preferences on creation and can then be changed separately. See the [retention policy](#retention-policy) for how `retain_transcript` applies.
 
-Поле `assistant_language` принимает `ru` или `en` и задаёт язык новых брифингов, подсказок, отчётов и черновиков писем. Значение `null` возвращает выбор к `language` в профиле. Распознавание речи использует язык самой встречи. Готовый брифинг можно сгенерировать заново на выбранном языке.
+`assistant_language` accepts `ru` or `en` and sets the language for new briefings, hints, reports, and email drafts. `null` falls back to the profile's `language`. Speech recognition uses the meeting's language. An existing briefing can be regenerated in the selected language.
 
-Telegram-вход ограничен 30 запросами/мин/IP, привязка Telegram — 10/мин на аккаунт; Google endpoints также ограничивают частоту запросов. При превышении — 429. Ограничения действуют внутри одного процесса. Для auth/Google flow нужны соответствующие provider credentials, остальные продуктовые ручки работают с уже выданным `usr_` токеном.
+Telegram sign-in is limited to 30 requests per minute per IP and Telegram linking to 10 per minute per account. Google endpoints also enforce rate limits. Exceeding a limit returns 429. These limits apply within one process. Authentication and Google flows require the corresponding provider credentials. Other product endpoints work with an issued `usr_` token.
 
-## Привязка очков
+## Pair glasses
 
-1. Приложение очков вызывает `POST /api/devices/pairing-codes` без bearer-токена, тело `{ "name": "Мои очки" }` (поле необязательно).
-2. Ответ 201 содержит `pairing_id`, `code` (8 цифр), `poll_token`, `expires_at`, `poll_interval_ms: 3000`. Секрет `poll_token` остаётся на устройстве; на линзе показывается только `code`. Срок привязки — 5 минут.
-3. Пользователь в кабинете вызывает `POST /api/devices/pair` с пользовательским bearer-токеном и `{ "code": "12345678" }`. Ответ 201 `{ "status": "paired", "device_id": "<uuid>" }` означает, что код подтверждён владельцем. Он одноразовый.
-4. Очки каждые 3 секунды вызывают `POST /api/devices/pairing-status` с `{ "poll_token": "pair_..." }` без пользовательского токена. Пока код не подтверждён, ответ — `{ "status": "pending" }`.
-5. После подтверждения очки **один раз** получают `{ "status": "paired", "device_token": "dev_...", "device": { "id": "<uuid>", "name": "Мои очки", "expires_at": "...", "created_at": "...", "last_seen_at": "..." } }`.
-6. Токен очков сохраняется и передаётся как `Authorization: Bearer dev_...`. Он действует 30 дней; повторный опрос после выдачи вернёт `{ "status": "delivered" }`.
+1. The glasses app calls `POST /api/devices/pairing-codes` without a bearer token. The optional body field is shown in `{ "name": "My glasses" }`.
+2. The 201 response contains `pairing_id`, an eight-digit `code`, `poll_token`, `expires_at`, and `poll_interval_ms: 3000`. Keep the secret `poll_token` on the device. The lens displays only the `code`. Pairing expires after five minutes.
+3. In the workspace, the user calls `POST /api/devices/pair` with a user bearer token and `{ "code": "12345678" }`. A 201 response of `{ "status": "paired", "device_id": "<uuid>" }` confirms that the owner approved the single-use code.
+4. Every three seconds, the glasses call `POST /api/devices/pairing-status` with `{ "poll_token": "pair_..." }` and no user token. Until the code is confirmed, the response is `{ "status": "pending" }`.
+5. After confirmation, the glasses receive `{ "status": "paired", "device_token": "dev_...", "device": { "id": "<uuid>", "name": "My glasses", "expires_at": "...", "created_at": "...", "last_seen_at": "..." } }` **once**.
+6. Store the device token and send it as `Authorization: Bearer dev_...`. It lasts 30 days. Polling again after delivery returns `{ "status": "delivered" }`.
 
-Если ответ с токеном потерян, запустить привязку заново и удалить недоступное устройство через кабинет. Токен не извлекается повторно из базы. Истёкшие коды/секреты возвращают 404, использованный код — 409. Pairing secret и device token не передаются в URL.
+If the token response is lost, pair again and remove the inaccessible device in the workspace. The database cannot return the token again. An expired code or secret returns 404, and a used code returns 409. Keep the pairing secret and device token out of URLs.
 
-`GET /api/devices` с токеном пользователя возвращает активные устройства. `DELETE /api/devices/:deviceId` отзывает устройство и возвращает `{ "status": "revoked" }`; после отзыва его токен недействителен. Устройство другого пользователя возвращает 404.
+`GET /api/devices` with a user token returns active devices. `DELETE /api/devices/:deviceId` revokes a device and returns `{ "status": "revoked" }`. Its token becomes invalid. Another user's device returns 404.
 
-Отменить подтверждённую привязку можно сразу по `device_id` из ответа `pair`, даже если очки ещё не успели получить токен. После отмены pairing-status возвращает 404. Список GET показывает только уже активированные устройства.
+You can revoke confirmed pairing immediately using `device_id` from the `pair` response, even before the glasses obtain their token. After revocation, pairing-status returns 404. The GET list includes only activated devices.
 
-Очки получают доступ **только к GET списка и карточки встреч**. Регистрация, настройки, люди, создание/изменение встреч и управление устройствами требуют `usr_` токен. Чтение встреч проверяет принадлежность владельцу устройства.
+Glasses can **only use GET to list meetings and retrieve a meeting**. Registration, preferences, people, meeting creation and updates, and device management require a `usr_` token. Meeting reads verify ownership against the device's owner.
 
-Создание кодов ограничено 5 запросами в минуту на IP, подтверждение 10 на IP и аккаунт, опрос 30 на IP. На один аккаунт допускается до 5 неистёкших активных устройств и подтверждённых привязок в сумме. Превышение при подтверждении или выдаче токена возвращает 409 с `code: device_limit_reached`. `last_seen_at` обновляется на авторизованной активности устройства не чаще раза в минуту.
+Code creation is limited to five requests per minute per IP, confirmation to 10 per IP and account, and polling to 30 per IP. An account can have up to five unexpired active devices and confirmed pairings in total. Exceeding this limit at confirmation or token issuance returns 409 with `code: device_limit_reached`. Authorized device activity updates `last_seen_at` at most once per minute.
 
-## Люди
+## People
 
-Все маршруты требуют пользовательскую авторизацию и возвращают только собственные данные:
+All routes require user authentication and return only the user's own data.
 
-| Маршрут | Тело/параметры | Ответ |
+| Route | Body or parameters | Response |
 | --- | --- | --- |
-| `POST /api/people` | `{ "name": "Алексей", "notes": "Контрагент по контракту" }` | 201, объект человека. |
-| `GET /api/people?q=алекс` | Необязательный поиск по имени. До 200 записей. | 200, массив. |
-| `GET /api/people/:id` | UUID. | 200, карточка с `recent_reports`, `open_commitments` и `agreements`. Договорённости объединяют сохранённые для контакта решения и подтверждённые взаимные решения из переписки. Поле `who` содержит исполнителя или `null`. Для договорённостей из Telegram доступны исходные реплики в `telegram_agreements`. |
-| `PATCH /api/people/:id` | `name` и/или `notes`. | 200, обновлённый объект. |
+| `POST /api/people` | `{ "name": "Alex", "notes": "Contract counterparty" }` | 201 with the person object. |
+| `GET /api/people?q=alex` | Optional name search. Up to 200 records. | 200 with an array. |
+| `GET /api/people/:id` | UUID. | 200 with the contact profile, including `recent_reports`, `open_commitments`, and `agreements`. Agreements combine saved decisions for the contact with confirmed mutual decisions from messages. `who` contains the owner of the action or `null`. Original Telegram turns are available in `telegram_agreements`. |
+| `PATCH /api/people/:id` | `name`, `notes`, or both. | 200 with the updated object. |
 | `DELETE /api/people/:id` | UUID. | 200, `{ "deleted": true }`. |
-| `GET /api/people/:id/commitments` | `status=open\|done\|cancelled\|closed\|all`, по умолчанию `open`. `limit` от 1 до 100, по умолчанию 50. `offset` от 0 до 10 000. | 200, массив. |
-| `PATCH /api/commitments/:id` | Для задач из отчёта — любое сочетание `who`, `due_date` и `status`. Для Telegram — `status`. | 200, обновлённая договорённость. |
+| `GET /api/people/:id/commitments` | `status=open\|done\|cancelled\|closed\|all`, default `open`. `limit` from 1 to 100, default 50. `offset` from 0 to 10,000. | 200 with an array. |
+| `PATCH /api/commitments/:id` | For report commitments, any combination of `who`, `due_date`, and `status`. For Telegram commitments, `status`. | 200 with the updated commitment. |
 
-Базовые поля карточки — `id`, `name`, `notes`, `created_at` и `updated_at`. `name` ограничено 200 символами, `notes` — 10 000. `recent_reports` содержит до 20 последних подтверждённых итогов с `meeting_id`, `report_id`, `title`, `summary` и `confirmed_at`. `open_commitments` содержит первые 50 открытых договорённостей. Полный отчёт доступен в API встречи.
+The basic contact fields are `id`, `name`, `notes`, `created_at`, and `updated_at`. `name` is limited to 200 characters, and `notes` to 10,000. `recent_reports` includes up to 20 of the latest confirmed reports with `meeting_id`, `report_id`, `title`, `summary`, and `confirmed_at`. `open_commitments` contains the first 50 open commitments. The meeting API provides the full report.
 
-Договорённость содержит `id`, `person_id`, `meeting_id`, `report_id`, `who`, `what`, `due_date`, `status`, `event_ids`, `created_at` и `updated_at`. В `event_ids` идут ссылки на реплики из отчёта. Для ответственного и срока можно передать `null`. Непустой срок передаётся как `YYYY-MM-DD`. Статус принимает `open`, `done` или `cancelled`. Чужие карточки и договорённости возвращают 404.
+A commitment contains `id`, `person_id`, `meeting_id`, `report_id`, `who`, `what`, `due_date`, `status`, `event_ids`, `created_at`, and `updated_at`. `event_ids` references turns from the report. The responsible person and due date may be `null`. A nonempty due date uses `YYYY-MM-DD`. Status is `open`, `done`, or `cancelled`. Another account's contact or commitment returns 404.
 
-Подтверждение отчёта создаёт договорённости у выбранного собеседника. Повторное подтверждение сохраняет ID и ручные изменения по строкам, у которых в отчёте совпадают действие, ответственный и срок. Если строку заменить или удалить в отчёте и подтвердить новую редакцию, список обновится. До подтверждения новой редакции отчёт и его договорённости скрываются из карточки. Удаление карточки удаляет её договорённости и отвязывает встречи. Удаление встречи удаляет её отчёт и связанные договорённости.
+Confirming a report creates commitments for the selected contact. Confirming again preserves IDs and manual edits for rows whose action, owner, and due date still match the report. If you replace or remove a row and confirm the new revision, the list updates. Until the new revision is confirmed, the report and its commitments are hidden from the contact profile. Deleting the contact removes its commitments and unlinks its meetings. Deleting a meeting removes its report and associated commitments.
 
-### Договорённости и обязательства в Telegram
+### Telegram agreements and commitments
 
-После синхронизации выбранного личного чата сервер разбирает новые проверенные текстовые реплики вместе с предшествующим контекстом. Для договорённости нужны сообщения обеих сторон об одних и тех же условиях. Для обязательства достаточно явного обещания исполнителя. Последующие сообщения могут уточнить срок, отменить или закрыть существующую запись. Неоднозначный срок сохраняется в тексте. Дату сервер возвращает в поле `due_date`, когда её можно определить из переписки.
+After syncing a selected private chat, the server analyzes new verified text turns with their preceding context. An agreement requires messages from both parties about the same terms. A commitment requires an explicit promise from the responsible person. Later messages can clarify a due date, cancel an item, or close it. An ambiguous deadline stays in the text. The server returns a `due_date` when it can infer it from the conversation.
 
-В `agreements` входят названия сохранённых решений и действующих договорённостей из переписки. Массив `telegram_agreements` содержит `id`, `text`, `chat_id` и `evidence`. У обязательства из чата есть `source: "telegram"`, `chat_id` и `evidence`, а `meeting_id` и `report_id` равны `null`. В каждом примере доступны поля `message_id`, `actor` (`owner` или `contact`), `sent_at` и `quote`. Открытая карточка проверяет договорённости, обязательства и материалы каждые 30 секунд. Статус задачи, установленный вручную, сохраняется при повторной обработке старых сообщений. Более поздняя реплика, в которой явно изменён статус задачи, обновляет его.
+`agreements` includes titles of saved decisions and active agreements from the chat. `telegram_agreements` contains `id`, `text`, `chat_id`, and `evidence`. A chat commitment has `source: "telegram"`, `chat_id`, and `evidence`, with `meeting_id` and `report_id` set to `null`. Evidence includes `message_id`, `actor` (`owner` or `contact`), `sent_at`, and `quote`. An open contact profile checks agreements, commitments, and materials every 30 seconds. Reprocessing older messages preserves a manually set status. A later turn that explicitly changes the status updates it.
 
-При первом запуске сервер начинает с доступной истории за последние 30 дней с учётом начального ограничения чата. Открытые задачи сохраняются после окончания этого периода. Изменение или удаление исходного сообщения запускает повторный разбор затронутой части истории. При отзыве доступа к чату его записи пропадают из карточки. Воркер использует `TELEGRAM_PORTRAIT_MODEL` и интервал `TELEGRAM_PORTRAIT_POLL_MS`. Для отдельного управления обработкой задайте `TELEGRAM_CHAT_ACTIONS_ENABLED`. По умолчанию применяется настройка `TELEGRAM_PORTRAIT_ENABLED`.
+On first run, the server starts with up to 30 days of available history, subject to the chat's initial cutoff. Open tasks remain after that period. Editing or deleting the source message triggers reanalysis of the affected history. Revoking chat access removes its records from the contact profile. The worker uses `TELEGRAM_PORTRAIT_MODEL` and the `TELEGRAM_PORTRAIT_POLL_MS` interval. Set `TELEGRAM_CHAT_ACTIONS_ENABLED` to control this processing separately. The default follows `TELEGRAM_PORTRAIT_ENABLED`.
 
-## Встречи
+## Meetings
 
-В теле `POST /api/meetings` можно передать `request_id` (UUID). Если ответ потерян, повтор с тем же идентификатором вернёт созданную встречу текущего пользователя. Изменения после создания сохраняйте через PATCH.
+The `POST /api/meetings` body can include a `request_id` UUID. If the response is lost, repeating the request with the same ID returns the meeting created for the current user. Save changes after creation with PATCH.
 
-`POST /api/meetings` с пользовательским токеном:
+`POST /api/meetings` with a user token
 
 ```json
 {
-  "title": "Переговоры по долгосрочному контракту",
+  "title": "Long-term contract negotiation",
   "type": "negotiation",
-  "person_id": "<uuid человека или null>",
-  "goals": ["Согласовать бюджет", "Закрепить сроки и ответственность"],
-  "user_role": "Представитель заказчика",
-  "instructions": "Предлагай вопросы и напоминай о красных линиях",
+  "person_id": "<person UUID or null>",
+  "goals": ["Agree on the budget", "Confirm deadlines and responsibilities"],
+  "user_role": "Customer representative",
+  "instructions": "Suggest questions and remind me of my red lines",
   "scheduled_at": "2026-11-25T15:00:00+03:00",
   "language": "ru",
   "hint_frequency": "rare",
@@ -173,39 +173,39 @@ Telegram-вход ограничен 30 запросами/мин/IP, привя
 }
 ```
 
-Обязательны `title` и `goals` (1–3 непустые уникальные строки). `type` по умолчанию `negotiation`, другие варианты: `technical_debate`, `job_interview`, `introduction`. `person_id` — UUID собственной карточки или null. `scheduled_at` — datetime с явным часовым поясом или null. Настройки `language`, `hint_frequency`, `hint_types`, `retain_transcript` можно переопределить для конкретной встречи.
+`title` and `goals` are required. Provide one to three unique nonempty goal strings. `type` defaults to `negotiation`. Other options are `technical_debate`, `job_interview`, and `introduction`. `person_id` is a UUID for one of the user's contacts or null. `scheduled_at` is a datetime with an explicit time zone or null. `language`, `hint_frequency`, `hint_types`, and `retain_transcript` can be overridden per meeting.
 
-Ответ 201: объект встречи с перечисленными полями, `id`, `status: "draft"`, `created_at`, `updated_at`. `goals` возвращается массивом `{ id: "<uuid>", text: "Согласовать бюджет", status: "open" }`. Встречи пока имеют только статус `draft`; запуск meeting live-сессии не меняет product status встречи. Готовность RAG не имитируется.
+The 201 response is the meeting object with the listed fields plus `id`, `status: "draft"`, `created_at`, and `updated_at`. `goals` returns an array of objects such as `{ id: "<uuid>", text: "Agree on the budget", status: "open" }`. Meetings currently have only the `draft` status. Starting a live meeting session does not change the product-level meeting status. RAG readiness reflects actual processing.
 
-| Маршрут | Доступ и поведение |
+| Route | Access and behavior |
 | --- | --- |
-| `GET /api/meetings` | Пользователь или очки; до 200 собственных встреч. |
-| `GET /api/meetings?date=2026-11-25` | Фильтр по **календарному дню UTC**, а не локальному часовому поясу очков. |
-| `GET /api/meetings/:id` | Пользователь или очки; карточка своей встречи. |
-| `PATCH /api/meetings/:id` | Пользователь; частичное изменение полей создания. |
-| `PATCH /api/meetings/:id/goals/:goalId` | Пользователь; `{ "status": "open" }`, `in_progress` или `achieved`. |
-| `DELETE /api/meetings/:id` | Пользователь; 200 `{ "deleted": true }`. Сначала закройте все открытые live-сессии; данные закрытых сессий удаляются вместе со встречей. |
+| `GET /api/meetings` | User or glasses. Lists up to 200 of the owner's meetings. |
+| `GET /api/meetings?date=2026-11-25` | Filters by **UTC calendar day** regardless of the glasses' local time zone. |
+| `GET /api/meetings/:id` | User or glasses. Returns the owner's meeting detail. |
+| `PATCH /api/meetings/:id` | User. Partially updates creation fields. |
+| `PATCH /api/meetings/:id/goals/:goalId` | User. `{ "status": "open" }`, `in_progress`, or `achieved`. |
+| `DELETE /api/meetings/:id` | User. Returns 200 `{ "deleted": true }`. Close all open live sessions first. Data from closed sessions is removed with the meeting. |
 
-При замене массива goals прежние цели с тем же текстом сохраняют UUID и статус; новые получают UUID и `open`. Для изменения только статуса используйте отдельную ручку цели. Чужие встречи/люди/цели возвращают 404, неверные значения — 400, отсутствующий/неверный токен или device token на управляющем маршруте — 401.
+When replacing the goals array, existing goals with the same text keep their UUID and status. New goals receive a UUID and `open`. Use the separate goal endpoint to change only its status. Another account's meeting, contact, or goal returns 404. Invalid values return 400. Missing or invalid tokens and device tokens on management routes return 401.
 
-### Черновик следующей встречи
+### Drafting the next meeting
 
-`POST /api/meetings/:meetingId/next-meeting-draft` с `usr_` возвращает 200 и ничего не записывает. Пустое тело `{}` собирает предложения по целям на основе открытых договорённостей и незавершённых целей. Для подготовки с календарём передайте `calendar: {}` или объект с параметрами списка событий. Чтобы предзаполнить название и время, повторите запрос с тем же объектом календаря и `calendar_event_id` из выбранной страницы. Если календарь отключён или недоступен, клиент всё равно получает черновик на основе истории. Для события на весь день `draft.scheduled_at` остаётся `null`.
+`POST /api/meetings/:meetingId/next-meeting-draft` with a `usr_` token returns 200 without writing anything. An empty body `{}` gathers suggested goals from open commitments and unfinished goals. To prepare with calendar context, pass `calendar: {}` or an object with event list parameters. To prefill the title and time, repeat the request with the same calendar object and the `calendar_event_id` from the chosen page. If Calendar is disconnected or unavailable, the client still receives a draft based on history. For an all-day event, `draft.scheduled_at` remains `null`.
 
-Ответ содержит `draft` в формате тела `POST /api/meetings`, `history.reports` с последними 5 подтверждёнными отчётами, `history.open_commitments` с 10 открытыми договорённостями и `calendar` со статусом и найденными датами либо `null`. В этом ответе у календарных событий доступны `id`, `title`, `start`, `end`, `all_day`, `time_zone`. Клиент показывает предзаполненные поля, а после подтверждения отправляет `draft` с пользовательскими правками в `POST /api/meetings`. Данные календаря и настройки хранения предыдущей встречи не копируются в новую автоматически.
+The response contains `draft` in the same format as the `POST /api/meetings` body, `history.reports` with the five most recent confirmed reports, `history.open_commitments` with 10 open commitments, and `calendar` with a status and matching dates or `null`. Calendar events in this response include `id`, `title`, `start`, `end`, `all_day`, and `time_zone`. Show the prefilled fields to the user. After confirmation, send `draft` with the user's edits to `POST /api/meetings`. Calendar data and the previous meeting's retention settings are not copied automatically.
 
-## Live-сессия встречи — текущий этап разработки
+## Live meeting sessions in the current development stage
 
-Это отдельный поток, привязанный к встрече. Не использовать для него общий `/api/assistant/live`: у meeting WebSocket путь содержит `meetingId`, а backend проверяет, что сессия и встреча принадлежат владельцу токена. Поддерживаются пользовательский `usr_` и device `dev_` токены привязанных очков. Токен передаётся первым JSON-сообщением, не в URL.
+This is a separate stream attached to a meeting. Use the meeting WebSocket rather than the general `/api/assistant/live` endpoint. Its path includes `meetingId`, and the backend verifies that the token owner owns both the session and meeting. It accepts `usr_` user tokens and `dev_` tokens from paired glasses. Send the token in the first JSON message and keep it out of the URL.
 
-### Создать live-сессию
+### Creating a live session
 
 ```http
 POST /api/meetings/:meetingId/live-sessions
-Authorization: Bearer <usr_... или dev_...>
+Authorization: Bearer <usr_... or dev_...>
 ```
 
-Тело не требуется. Ответ `201`:
+No request body is needed. The server returns `201`.
 
 ```json
 {
@@ -217,47 +217,47 @@ Authorization: Bearer <usr_... или dev_...>
 }
 ```
 
-Создавать сессию нужно после того, как пользователь выбрал встречу и нажал «Старт». Повторный запуск после закрытия live-сессии создаёт новую сессию до явного завершения встречи. После `POST /end` новые live-сессии отклоняются с 409. Чужая или удалённая встреча возвращает 404; device token может запускать сессию только для встречи своего владельца.
+Create the session after the user selects a meeting and presses Start. Starting again after a live session closes creates a new session, until the meeting is explicitly ended. After `POST /end`, new live sessions are rejected with 409. A deleted meeting or a meeting belonging to another user returns 404. A device token can start a session only for a meeting belonging to the device owner.
 
-### Подключиться и восстановиться
+### Connecting and resuming
 
-Подключение: `wss://<host>/api/meetings/:meetingId/live` (локально `ws://localhost:8000/api/meetings/:meetingId/live`). Первое сообщение:
+Connect to `wss://<host>/api/meetings/:meetingId/live` (`ws://localhost:8000/api/meetings/:meetingId/live` locally). Send this message first.
 
 ```json
 {
   "type": "session.start",
-  "access_token": "usr_... или dev_...",
+  "access_token": "usr_... or dev_...",
   "session_id": "<uuid>",
   "after_event_id": 0
 }
 ```
 
-`session_id` должен быть создан для того же `meetingId`. `after_event_id` — последний event, который клиент применил и сохранил; при новом подключении для той же сессии передать его, чтобы получить пропущенные события без повторного отображения. На успешном старте сервер отправляет `session.ready`, воспроизводит сохранённую ленту после курсора и затем `session.resumed` с `last_event_id`. События с `event_id` дедуплицировать. После переподключения продолжать ту же сессию, не создавать новую, пока встреча не завершена.
+`session_id` must belong to the same `meetingId`. `after_event_id` is the last event the client applied and saved. When reconnecting to the same session, send it to replay missed events without displaying duplicates. On success, the server sends `session.ready`, replays the saved feed after the cursor, then sends `session.resumed` with `last_event_id`. Deduplicate events with `event_id`. After reconnecting, keep using the same session instead of creating another while the meeting remains open.
 
-Внутри meeting WebSocket используется транспорт и идемпотентность из [пакетного контракта](assistant-packets-api.md): `input_audio_buffer.append` → `input_audio_buffer.commit`, либо один `input.audio`; для ручного ввода — `input.text`. `request_id` повторять только с тем же содержимым. Backend собирает фреймы, затем вызывает OpenRouter STT по `OPENROUTER_STT_MODEL` и отправляет распознанный текст текстовой модели OpenRouter. Частичного STT во время поступления фреймов нет.
+The meeting WebSocket uses the transport and idempotency rules from the [packet protocol](assistant-packets-api.md). Send `input_audio_buffer.append` followed by `input_audio_buffer.commit`, or send one `input.audio`. For text input, use `input.text`. Reuse `request_id` only with identical contents. The backend assembles the frames, calls the OpenRouter STT model configured in `OPENROUTER_STT_MODEL`, and sends the recognized text to the OpenRouter text model. Partial transcription is not available while frames are arriving.
 
-При формировании ответа backend использует meeting context: заголовок и тип встречи, цели со статусами, роль пользователя, инструкции, язык и настройки подсказок. Клиент не передаёт эти данные повторно в `session.start` и не может переопределить их через prompt. `session.ready` содержит поля сессии и уникальный для подключения `connection_id`. Лимит на аккаунт — 20 одновременно незакрытых сессий, превышение возвращает `live_session_limit_reached`. Backend использует окно последних реплик и краткие выдержки из ранних. Поиск по материалам и истории человека имеет бюджет 1,5 секунды и возвращает до трёх фрагментов каждого типа. Параллельно сервер ищет по теме текущей реплики в выбранных MCP-источниках встречи. На все уточнения MCP-запроса вместе отводится до 8 секунд. Найденные фрагменты (до трёх) доступны модели при генерации этой же подсказки. При недоступности GBrain обработка продолжается с имеющимися данными.
+To generate the response, the backend uses the meeting title and type, goals and statuses, user role, instructions, language, and hint settings. Clients do not resend these fields in `session.start` and cannot override them through a prompt. `session.ready` contains the session fields and a unique `connection_id` for this connection. Each account can have at most 20 simultaneously unclosed sessions. Exceeding the limit returns `live_session_limit_reached`. The backend uses a window of recent turns and short excerpts from earlier ones. Searching meeting materials and a person's history has a 1.5-second budget and returns up to three fragments of each type. In parallel, the server searches the meeting's selected MCP sources for the topic of the current turn. All MCP query refinements share a budget of up to eight seconds. The model can use up to three retrieved fragments for the same hint. When GBrain is unavailable, processing continues with the available data.
 
-После распознавания принятой аудиореплики сервер сохраняет событие `transcript.final` с полями `event_id`, `request_id`, `transcript` и `speaker`. Оно приходит до результата генерации подсказки и воспроизводится при восстановлении сессии. Для отображения распознанной реплики используйте `request_id` как ключ, чтобы последующее `response.transcript` обновило ту же реплику. Текстовый ввод сохраняет прежнее поведение и возвращается в `response`.
+After recognizing an accepted utterance, the server saves a `transcript.final` event with `event_id`, `request_id`, `transcript`, and `speaker`. It arrives before the generated hint and is replayed when the session resumes. Use `request_id` as the key when displaying the recognized utterance so a subsequent `response.transcript` updates the same turn. Text input retains its existing behavior and is returned in `response`.
 
-Клиент включает и останавливает микрофон сам. `audio.accepted` подтверждает сохранение фрейма, `request.accepted` подтверждает постановку полной реплики в очередь, `session.status` и `session.closed` отражают остановку сессии. У `request.error` для встречи есть `stage: "stt"` при сбое распознавания или `stage: "llm"` при сбое генерации. При сбое генерации уже полученный транскрипт остаётся в ленте. После терминальной ошибки повторная отправка требует нового `request_id`.
+The client starts and stops the microphone. `audio.accepted` acknowledges a saved frame, and `request.accepted` confirms that a complete utterance is queued. `session.status` and `session.closed` reflect session shutdown. A meeting `request.error` has `stage: "stt"` for recognition failures or `stage: "llm"` for generation failures. If generation fails, any transcript already obtained remains in the feed. Retrying after a terminal error requires a new `request_id`.
 
-Событие `response` для встречи содержит прежние поля и структурированную подсказку.
+The meeting `response` event includes the existing fields and a structured hint.
 
 ```json
 {
   "type": "response",
   "event_id": 18,
   "request_id": "turn_002",
-  "transcript": "Срок поставки будет тридцать дней.",
+  "transcript": "The delivery lead time will be thirty days.",
   "speaker": "other",
-  "text": "Уточни, почему назван срок 30 дней.",
+  "text": "Ask why the lead time is 30 days.",
   "hint_status": "shown",
   "hint": {
     "type": "goal",
     "mode": "automatic",
     "at": "2026-11-25T10:30:00.000Z",
-    "text": "Уточни, почему назван срок 30 дней.",
+    "text": "Ask why the lead time is 30 days.",
     "goal_id": "<uuid>",
     "evidence": null,
     "sources": []
@@ -265,53 +265,53 @@ Authorization: Bearer <usr_... или dev_...>
 }
 ```
 
-`hint.type` принимает `fact_check`, `question`, `goal`, `tactic` или `progress`. Backend применяет список `hint_types` встречи. `goal_id` может быть `null` или ID цели текущей встречи. Для `fact_check` поле `evidence` принимает `cited` при наличии ссылки на материал или `unconfirmed`, если подтверждающего фрагмента нет. Остальные типы получают `null`. `sources` содержит фрагменты, переданные модели, с `material_id`, `ordinal`, `excerpt`, смещениями в тексте и, при наличии, URL. Ссылки на историю имеют `kind: person_memory`, `memory_kind: report | commitment`, `person_id`, `meeting_id`, `report_id`, `commitment_id` и `source_id`. Сохранённые ссылки на историю не содержат исходную выдержку. `progress` сам по себе не изменяет статус цели.
+`hint.type` accepts `fact_check`, `question`, `goal`, `tactic`, or `progress`. The backend applies the meeting's `hint_types` list. `goal_id` can be `null` or the ID of a goal from the current meeting. For `fact_check`, `evidence` is `cited` when material is referenced or `unconfirmed` when no supporting fragment is available. Other types receive `null`. `sources` contains the fragments sent to the model, including `material_id`, `ordinal`, `excerpt`, text offsets, and a URL when available. References to meeting history have `kind: person_memory`, `memory_kind: report | commitment`, `person_id`, `meeting_id`, `report_id`, `commitment_id`, and `source_id`. Saved references to history omit the original excerpt. A `progress` hint does not change a goal's status by itself.
 
-Для очков выводите только `hint.text` (также доступен как `response.text`). Ссылки GBrain для кабинета находятся в `hint.sources` с `kind: mcp`, идентификатором подключения и доступными метаданными. Исходная выдержка GBrain используется при генерации и не записывается в событие.
+On the glasses, display only `hint.text`, which is also available as `response.text`. GBrain references for the workspace appear in `hint.sources` with `kind: mcp`, the connection identifier, and available metadata. The original GBrain excerpt is used for generation and omitted from the event.
 
-Автоматические подсказки приходят для аудио с интервалом не менее 15 секунд в режиме `normal` и 45 секунд в `rare`. При `on_demand` запросы `input.text` и `next_hint` продолжают работать как ручные. Ручной запрос обходит интервал и учитывает разрешённые категории. Сервер фильтрует совпадения с последними десятью подсказками после нормализации пробелов, пунктуации и регистра.
+For audio, automatic hints are sent at least 15 seconds apart in `normal` mode or 45 seconds apart in `rare` mode. In `on_demand` mode, `input.text` and `next_hint` still work as manual requests. A manual request bypasses the interval but respects the allowed categories. The server filters matches with the last ten hints after normalizing whitespace, punctuation, and case.
 
-Если подсказки нет, `response` всё равно завершает запрос. Поля будут `text: ""`, `hint: null` и `hint_status` со значением `disabled`, `on_demand`, `cooldown`, `duplicate` или `no_hint`. Клиент обновляет транскрипт и пропускает вывод пустой подсказки. При ошибке провайдера или некорректном ответе модели приходит `request.error` с `stage: "llm"`.
+If there is no hint, `response` still completes the request. It has `text: ""`, `hint: null`, and a `hint_status` of `disabled`, `on_demand`, `cooldown`, `duplicate`, or `no_hint`. Update the transcript without displaying an empty hint. A provider error or invalid model response produces `request.error` with `stage: "llm"`.
 
-### Калибровка говорящего
+### Speaker calibration
 
-Текст для чтения и лимиты записи возвращает `GET /api/me/speaker-profile/reading-prompt`. Запись можно завершить раньше, минимальная длительность составляет одну секунду. Для использования эталона в следующих встречах загрузите файл через `POST /api/me/speaker-profile`.
+`GET /api/me/speaker-profile/reading-prompt` returns the reading prompt and recording limits. The user can stop recording early, with a minimum duration of one second. To use the sample in future meetings, upload it through `POST /api/me/speaker-profile`.
 
-После `session.resumed` предложите владельцу очков записать до 60 секунд своей речи тем же микрофоном, которым будет записываться встреча. Образец должен содержать отчётливую речь одного человека. Отправьте по meeting WS сообщение `{ "type": "speaker.calibrate", "request_id": "cal_1", "audio": "<base64 PCM16 LE mono>", "sample_rate": 16000 }` либо вызовите `POST /api/meetings/:meetingId/live-sessions/:sessionId/speaker-calibration` с тем же телом без `type`. Допускаются 16 и 24 кГц, до 5 запросов в минуту на аккаунт. Ответ `{ "type": "speaker.calibrated", "request_id": "cal_1" }` подтверждает сохранение эталона. При WS-ошибке `speaker_calibration_invalid` запишите образец заново. Ошибка `speaker_calibration_unavailable` (HTTP 503) означает, что локальный энкодер временно недоступен или занят, и калибровку можно повторить.
+After `session.resumed`, ask the wearer to record up to 60 seconds of their own speech with the same microphone used for the meeting. The sample must contain clear speech from one person. Send `{ "type": "speaker.calibrate", "request_id": "cal_1", "audio": "<base64 PCM16 LE mono>", "sample_rate": 16000 }` over the meeting WebSocket or call `POST /api/meetings/:meetingId/live-sessions/:sessionId/speaker-calibration` with the same body without `type`. Both 16 and 24 kHz are supported, up to five requests per minute per account. The response `{ "type": "speaker.calibrated", "request_id": "cal_1" }` confirms that the reference was saved. On a `speaker_calibration_invalid` WebSocket error, record another sample. `speaker_calibration_unavailable` (HTTP 503) means the local encoder is temporarily unavailable or busy, so calibration can be retried.
 
-При запуске без Docker подготовьте локальную модель командой `node scripts/provision-speaker-model.js`. Скрипт проверяет SHA-256 и учитывает `SPEAKER_EMBEDDING_MODEL_PATH` из окружения или `.env`. Docker-образ уже содержит модель.
+When running without Docker, provision the local model with `node scripts/provision-speaker-model.js`. The script verifies SHA-256 and reads `SPEAKER_EMBEDDING_MODEL_PATH` from the environment or `.env`. The Docker image already bundles the model.
 
-Локальная модель извлекает эмбеддинг голоса из образца. Сервер хранит эмбеддинг и идентификатор его версии до закрытия или истечения live-сессии. При восстановлении соединения эталон доступен в рамках той же сессии. Ранее сохранённые профили громкости и профили несовместимых версий требуют новой калибровки. Сырой образец используется только для расчёта эталона на бэкенде. Эталон тоже остаётся на бэкенде.
+A local model extracts a voice embedding from the sample. The server keeps the embedding and its version identifier until the live session closes or expires. The reference remains available when reconnecting to the same session. Previously saved loudness profiles and profiles from incompatible versions require recalibration. The backend uses the raw sample only to compute the reference. The reference also remains on the backend.
 
-### Постоянные голосовые профили
+### Persistent voice profiles
 
-В разделе «Люди» образец привязывается к выбранной карточке. В настройках аккаунта можно добавить образец владельца. Приоритет внутри встречи имеет её собственная калибровка, затем используется постоянный профиль владельца.
+In People, attach a sample to the selected contact profile. The account settings let the owner add their own sample. Within a meeting, its calibration takes priority over the owner's persistent profile.
 
-| Метод | Путь | Результат |
+| Method | Path | Result |
 | --- | --- | --- |
-| GET, POST, DELETE | `/api/me/speaker-profile` | Наличие, сохранение или удаление профиля владельца |
-| GET, POST, DELETE | `/api/people/:id/speaker-profile` | Те же действия для принадлежащей пользователю карточки |
-| GET | `/api/telegram/voice-samples` | Выбранные чаты связанного личного аккаунта Telegram |
-| GET | `/api/telegram/voice-samples?chat_id=…` | Голосовые сообщения чата с ID, временем, длительностью и признаком пересылки |
-| POST | `/api/telegram/voice-samples/import` | Импорт выбранного сообщения по `chat_id`, числовому `message_id` и необязательному `person_id`; без `person_id` образец относится к владельцу |
+| GET, POST, DELETE | `/api/me/speaker-profile` | Check whether the owner's profile exists, save it, or delete it |
+| GET, POST, DELETE | `/api/people/:id/speaker-profile` | The same actions for a contact profile owned by the user |
+| GET | `/api/telegram/voice-samples` | Selected chats from the linked personal Telegram account |
+| GET | `/api/telegram/voice-samples?chat_id=…` | Voice messages from the chat with ID, timestamp, duration, and forwarding flag |
+| POST | `/api/telegram/voice-samples/import` | Import a selected voice message by `chat_id`, numeric `message_id`, and optional `person_id`. Without `person_id`, the sample is assigned to the owner. |
 
-В разрешённом личном чате фоновая задача проверяет до десяти разных входящих голосовых от самого контакта. Для автоматического профиля нужны минимум пять взаимно похожих образцов и однозначное большинство. При недостатке данных задача повторяет проверку позднее. Ранее сохранённый профиль сохраняет приоритет.
+In an authorized private chat, a background job checks up to ten distinct incoming voice messages from the contact. An automatic profile requires at least five mutually similar samples and a clear majority. If there is too little data, the job retries later. An already saved profile takes priority.
 
-Для управления профилями нужен пользовательский bearer-токен. Голосовые Telegram дополнительно требуют заголовок `X-Telegram-Session` с токеном MTProto-сессии того же Telegram-пользователя. При пересылке пользователь выбирает карточку фактического говорящего. Для ручной загрузки передайте multipart-поле `file` с одним файлом WAV, MP3, OGG или WebM до 10 МиБ и 60 секунд. Подойдёт фрагмент речи одного человека. Ответ управления профилем имеет вид `{"has_profile":true}` или `{"has_profile":false}`. Сервер декодирует образец локально через ffmpeg, сохраняет вектор для текущей версии модели и освобождает исходное аудио.
+Managing profiles requires a user Bearer token. Telegram voice messages also require the `X-Telegram-Session` header with the MTProto session token for the same Telegram user. For a forwarded message, choose the profile for the person actually speaking. For manual upload, send a multipart `file` field with one WAV, MP3, OGG, or WebM file up to 10 MiB and 60 seconds. Use a clip with one person speaking. Profile management returns `{"has_profile":true}` or `{"has_profile":false}`. The server decodes the sample locally with ffmpeg, stores the vector for the current model version, and releases the original audio.
 
-Для выбора старых диалогов начните с `GET /api/telegram/dialogs?cursor=start` с bearer-токеном MTProto и передавайте полученный `next_cursor` в `cursor` следующего запроса. Для голосовых добавьте `paged=1` к запросу выбранного чата. Поле `next_before` передаётся в `before` для чтения более ранних сообщений. Если сервер ещё ищет ранее разрешённый чат, передайте полученный `lookup_cursor` в `dialog_cursor` для продолжения поиска. Размер страницы — до 50 записей.
+To select older chats, start with `GET /api/telegram/dialogs?cursor=start` and an MTProto Bearer token. Pass the returned `next_cursor` as `cursor` in the next request. For voice messages, add `paged=1` to the selected chat request. Pass `next_before` as `before` to read earlier messages. If the server is still looking up a previously authorized chat, pass the returned `lookup_cursor` as `dialog_cursor` to continue searching. Each page can contain up to 50 entries.
 
-### Реплики нескольких участников
+### Turns from multiple participants
 
-Клиент с микрофоном передаёт речь по WebSocket командами `input_audio_buffer.append` и `input_audio_buffer.commit`. Клиент выбирает границы пакета, например по паузе. Бэкенд сверяет звук с профилями владельца и приглашённых участников, включая дополнительных. Для разделимых незнакомых голосов выдаёт временную метку, устойчивую в пределах сессии. Короткие, перекрывающиеся или неуверенно распознанные фрагменты могут получить `unknown`.
+The microphone client sends speech over WebSocket with `input_audio_buffer.append` and `input_audio_buffer.commit`. The client chooses packet boundaries, for example by detecting a pause. The backend compares audio with the profiles of the owner and invited participants, including additional participants. For distinguishable unknown voices, it assigns a temporary label that remains stable within the session. Short, overlapping, or low-confidence segments may be marked `unknown`.
 
-У аудиособытий `transcript.final` и `response` есть массив `segments`. Каждый элемент содержит `start_ms`, `end_ms` от начала текущего пакета, `transcript`, `speaker` и, если удалось определить, `person_id` с `person_name` или `guest_tag`. Общий `transcript` содержит текст всего пакета. Верхнеуровневый `speaker` равен `unknown` для пакета с несколькими сегментами. При недоступности сегментной расшифровки сервер пробует распознать пакет целиком. Голосовые векторы остаются на сервере.
+Audio `transcript.final` and `response` events have a `segments` array. Each item includes `start_ms` and `end_ms` relative to the current packet, `transcript`, `speaker`, and, when identifiable, `person_id` with `person_name` or `guest_tag`. The general `transcript` contains the entire packet's text. The top-level `speaker` is `unknown` for a packet with multiple segments. If segmented transcription is unavailable, the server tries to recognize the packet as a whole. Voice vectors stay on the server.
 
-`GET /api/meetings/:meetingId/live-sessions` возвращает доступные сессии встречи. История каждой читается через `GET .../live-sessions/:sessionId/events?after=N` страницами до 200 событий. До подтверждения отчёта пользователь может исправить автора запросом `PATCH .../live-sessions/:sessionId/speaker-labels`. Передайте `event_id` события `transcript.final`, индекс сегмента с нуля `segment_index` и `person_id` участника этой встречи. Если известен номер гостя, достаточно передать `{"guest_tag":2,"person_id":"<uuid участника>"}`. Чтобы исправить именно ту подпись, которую видел пользователь, добавьте `expected_person_id` со старым ID или `null` для неподписанного гостя. При несовпадении сервер вернёт 409. Для нового гостя передайте `{"guest_tag":2,"new_person_name":"Илья"}`. Сервер создаст карточку и добавит Илью в состав встречи. Повтор с тем же именем и номером гостя вернёт ту же карточку. Для гостя, уже связанного с другим человеком, укажите правильный `person_id`. Метка гостя обновляется в связанных репликах той же сессии. Если у человека ещё нет образца для этой модели, можно использовать доступный вектор подписанной реплики. Подписчики получают событие `speaker.labeled`. Во время генерации отчёта изменение возвращает 409.
+`GET /api/meetings/:meetingId/live-sessions` lists the available meeting sessions. Read each session's history through `GET .../live-sessions/:sessionId/events?after=N` in pages of up to 200 events. Before report confirmation, the user can correct a speaker through `PATCH .../live-sessions/:sessionId/speaker-labels`. Send the `event_id` of the `transcript.final` event, a zero-based `segment_index`, and the meeting participant's `person_id`. If the guest number is known, `{"guest_tag":2,"person_id":"<participant UUID>"}` is enough. To correct the exact label the user saw, include `expected_person_id` with the previous ID or `null` for an unlabeled guest. A mismatch returns 409. For a new guest, send `{"guest_tag":2,"new_person_name":"Ilya"}`. The server creates a profile and adds Ilya to the meeting. Repeating the request with the same name and guest number returns the same profile. For a guest already associated with someone else, provide the correct `person_id`. The guest label updates in related turns in the same session. If the person has no sample for this model, an available vector from the labeled turn can be used. Subscribers receive `speaker.labeled`. Updating a label during report generation returns 409.
 
-При успешном формировании отчёта с выключенным хранением транскрипта удаляются тексты реплик, сегменты и временные голосовые векторы. При включённом хранении после истечения live-сессии (семь дней с её создания) у готового отчёта остаётся текст реплик с метками спикеров. История доступна владельцу через раздел сессий отчёта. Векторы реплик удаляются при подтверждении отчёта или вместе с сессией. Отчёт и постоянные голосовые профили хранятся отдельно от сессии.
+After successful report generation with transcript retention off, turn text, segments, and temporary voice vectors are removed. With retention on, a completed report keeps turn text and speaker labels after the live session expires seven days after creation. The owner can access this history from the report's sessions section. Turn vectors are removed when the report is confirmed or the session is removed. Reports and persistent voice profiles are stored separately from the session.
 
-### Действия жестами и кнопками
+### Gesture and button actions
 
 ```json
 { "type": "meeting.action", "action": "next_hint" }
@@ -320,131 +320,131 @@ Authorization: Bearer <usr_... или dev_...>
 { "type": "meeting.action", "action": "set_goal_status", "goal_id": "<uuid>", "status": "in_progress", "target_event_id": 17 }
 ```
 
-`next_hint` создаёт ручной запрос подсказки. Результат приходит как сохранённый `response`. Для `dismiss_hint` укажите `event_id` ответа с показанной подсказкой.
+`next_hint` creates a manual hint request. The result arrives as a saved `response`. For `dismiss_hint`, provide the `event_id` of the response with the displayed hint.
 
-Для отметки и ручного статуса укажите `event_id` из `transcript.final` или `response` с репликой той же сессии. Для цели допустимы `open`, `in_progress` и `achieved`. Первая команда сохраняет `meeting.action_result` с `status: "recorded"`, `action`, `target_event_id` и `event_id`. Результат ручной правки также содержит `goal_id`, `goal_status` и `origin: "manual"`. Его видно в истории после reconnect и в GET встречи. Подсказка модели не обновляет статус цели.
+For bookmarking and manual status updates, provide the `event_id` of a `transcript.final` or `response` with a turn in the same session. Allowed goal statuses are `open`, `in_progress`, and `achieved`. The first command saves `meeting.action_result` with `status: "recorded"`, `action`, `target_event_id`, and `event_id`. Manual update results also include `goal_id`, `goal_status`, and `origin: "manual"`. They appear in history after reconnecting and in the GET response for the meeting. Model hints do not update goal status.
 
-Повтор отметки той же реплики или совпадающей команды изменения цели возвращает несохранённый `meeting.action_ack` с `status: "duplicate"` и `result_event_id`. `transcript.final` и `response` одного `request_id` считаются одной репликой. Для изменения цели без ссылки на реплику используйте HTTP `PATCH /api/meetings/:id/goals/:goalId` с `status`.
+Repeating a bookmark for the same turn or the same goal update returns an unsaved `meeting.action_ack` with `status: "duplicate"` and `result_event_id`. `transcript.final` and `response` with the same `request_id` count as one turn. To update a goal without referencing a turn, use HTTP `PATCH /api/meetings/:id/goals/:goalId` with `status`.
 
-### Завершить live-сессию
+### Closing a live session
 
 ```json
 { "type": "session.close" }
 ```
 
-Backend прекращает приём новых запросов, обрабатывает уже принятые и сохраняет `session.closed`. Потеря WebSocket сама по себе встречу не завершает. Клиент может восстановить эту же сессию по `session_id` и курсору. Live-доставка рассчитана на один экземпляр backend. Для нескольких экземпляров понадобится общая доставка уведомлений и аренда задач. Для завершения встречи и запуска отчёта вызовите `POST /api/meetings/:meetingId/end`. Просто закрыть live-сессию можно без создания отчёта.
+The backend stops accepting new requests, processes accepted requests, and saves `session.closed`. Losing the WebSocket does not end the meeting. The client can resume the same session with its `session_id` and cursor. Live delivery assumes one backend instance. Multiple instances require shared notification delivery and job leases. To end the meeting and start its report, call `POST /api/meetings/:meetingId/end`. A live session can be closed without creating a report.
 
-### Политика хранения
+### Retention policy
 
-Сессии и их лента доступны до 7 дней с создания. `retain_transcript` наследуется из настроек аккаунта и переопределяется при создании или редактировании ещё открытой встречи. Текущий дефолт `true` соответствует принятому в дизайн-документе решению сохранять транскрипт. При `false` полный транскрипт временно доступен для live и генерации отчёта. Готовый отчёт и очистка транскриптов фиксируются одной транзакцией. После этого в HTTP-ленте и WS replay у очищенных событий остаются прежние `event_id` и метаданные, появляется `redacted: true`, поле `transcript` отсутствует. Клиенту следует очистить локально сохранённые копии транскрипта, когда он получает готовый отчёт с выключенным хранением. Отмеченные моменты и цитаты, выделенные в отчёте, сохраняются как данные отчёта. При включённом хранении сервер сохраняет текст реплик для отчёта в очереди или в пределах активного срока обработки. После истечения сессии очистка удаляет стенограмму встречи с неудавшимся отчётом, в том числе ранее архивированную.
+Sessions and their feeds remain available for up to seven days after creation. `retain_transcript` is inherited from account preferences and can be overridden when creating or editing a meeting that is still open. The current default of `true` reflects the transcript retention decision in the design document. With `false`, the full transcript is temporarily available for the live session and report generation. A single transaction saves the completed report and clears the transcripts. The cleared events retain their `event_id` and metadata in the HTTP feed and WebSocket replay, add `redacted: true`, and omit `transcript`. A client receiving a completed report with retention off should clear locally saved copies of the transcript. Bookmarked moments and quotes selected for the report remain as report data. With retention on, the server keeps turn text for reports that are queued or still within the active processing window. After session expiration, cleanup removes a failed report's meeting transcript, including any previously archived copy.
 
-Фреймы удаляются после commit, clear, окончания встречи либо после 15 минут без новых фреймов. У live-сессии встречи временный пакет очищается сразу после распознавания или при терминальной ошибке. У общей сессии он очищается при готовом ответе или терминальной ошибке. В файлах приложения аудио не архивируется.
+Frames are removed after commit, clear, meeting end, or 15 minutes without new frames. A temporary packet in a live meeting session is cleared immediately after recognition or on a terminal error. In a general session it is cleared when the response is ready or on a terminal error. Audio is not archived in application files.
 
-## Подготовка встречи
+## Meeting preparation
 
-### Подключения аккаунта
+### Account connections
 
-Все запросы из раздела интеграций используют bearer-токен текущего пользователя. После успешной привязки личной сессии Telegram клиент может управлять ею через аккаунт приложения с другого устройства.
+All integration requests use the current user's Bearer token. After linking a personal Telegram session, the client can manage it through the same app account from another device.
 
-| Операция | Контракт |
+| Operation | Contract |
 | --- | --- |
-| Состояние Calendar | `GET /api/integrations/google-calendar/status` возвращает `login_configured`, `configured`, `connected`, `live_enabled`, `sync_status`, `last_synced_at` и email подключённого календаря. |
-| Включить или выключить автоматический импорт | `PUT /api/integrations/google-calendar/live` с `{"enabled":true}` или `{"enabled":false}`. Фоновый импорт основного календаря использует окно 90 дней. |
-| Изменения расписания | Встреча возвращает `calendar_sync_issue` со значениями `null`, `cancelled` или `schedule_conflict` и `calendar_scheduled_at` с последним известным временем события. |
-| Личный Telegram | `GET /api/integrations/telegram` возвращает `status`, `name` и `can_disconnect`. `DELETE` по тому же пути отключает сессию. |
-| Подключить Telegram | `POST /api/integrations/telegram/send-code` с `phone`, затем `POST /api/integrations/telegram/verify` с `challenge_id` и `code`. При `password_required` повторите verify с `challenge_id` и `password`. |
-| Доступ к чатам | `GET /api/integrations/telegram/dialogs?cursor=start`, далее `next_cursor`. `GET /api/integrations/telegram/selected-chats` возвращает сохранённый выбор. Для `PUT` передайте массивы `chat_ids` и `expected_chat_ids`. |
-| Источники GBrain | `GET /api/integrations/mcp/connections` возвращает `configured` и список `connections`. |
+| Calendar status | `GET /api/integrations/google-calendar/status` returns `login_configured`, `configured`, `connected`, `live_enabled`, `sync_status`, `last_synced_at`, and the connected calendar's email address. |
+| Enable or disable automatic import | `PUT /api/integrations/google-calendar/live` with `{"enabled":true}` or `{"enabled":false}`. Background import from the primary calendar uses a 90-day window. |
+| Schedule changes | A meeting returns `calendar_sync_issue` as `null`, `cancelled`, or `schedule_conflict`, and `calendar_scheduled_at` with the last known event time. |
+| Personal Telegram | `GET /api/integrations/telegram` returns `status`, `name`, and `can_disconnect`. `DELETE` on the same path disconnects the session. |
+| Connect Telegram | Call `POST /api/integrations/telegram/send-code` with `phone`, then `POST /api/integrations/telegram/verify` with `challenge_id` and `code`. On `password_required`, retry verify with `challenge_id` and `password`. |
+| Chat access | Start with `GET /api/integrations/telegram/dialogs?cursor=start`, then use `next_cursor`. `GET /api/integrations/telegram/selected-chats` returns the saved selection. For `PUT`, send the `chat_ids` and `expected_chat_ids` arrays. |
+| GBrain sources | `GET /api/integrations/mcp/connections` returns `configured` and a `connections` list. |
 
-### Выбор встречи и участников
+### Meeting and participant selection
 
-Клиент может запросить календарное событие или предложение из личного чата Telegram через API. До принятия предложения в списке встреч ничего не появляется. Подтверждение создаёт редактируемый черновик с общей целью «Согласовать следующие шаги». Для предложения с распознанным временем клиент может подтвердить его в `confirmed_scheduled_at`. Для события на весь день точное время пользователь указывает сам. Повторное подтверждение возвращает ту же встречу.
+The client can request a calendar event or a suggestion from a private Telegram chat through the API. Nothing appears in the meeting list until the suggestion is accepted. Confirmation creates an editable draft with the generic goal “Agree on next steps.” For a suggestion with a recognized time, the client can confirm it in `confirmed_scheduled_at`. For an all-day event, the user specifies the exact time. Repeating confirmation returns the same meeting.
 
-| Действие | Пользовательский API |
+| Action | User API |
 | --- | --- |
-| Загрузить предложения | `GET /api/meeting-suggestions` → `{suggestions:[{id,title,contact_name,person_id,created_at,proposed_scheduled_at}]}` |
-| Получать изменения предложений | `GET /api/meeting-suggestions/stream` с bearer-токеном пользователя возвращает поток SSE. Событие `suggestions` содержит полный список в формате обычного GET. При каждом подключении и после изменения списка приходит актуальный снимок. Изменение будит открытый поток после фиксации в PostgreSQL. `MEETING_SUGGESTIONS_POLL_MS` задаёт интервал резервной сверки (по умолчанию 30 секунд). |
-| Подтвердить встречу и запустить подготовку | `POST /api/meeting-suggestions/:id/prepare` с необязательным `person_id` и заголовком `X-Telegram-Session` для импорта разрешённого чата. Ответ 202 содержит `meeting_id`, `briefing_id`, `status` и `history_status`. |
-| Принять или отклонить | `POST /api/meeting-suggestions/:id/accept` с необязательным `person_id` → `{meeting_id}`. `POST .../:id/dismiss` → `{status:"dismissed"}` |
-| Выбрать событие основного календаря | `POST /api/integrations/google/calendar/select` с `event_id` и необязательным `participants:[{email,person_id}]` → `{meeting_id}` |
-| Подготовить встречу из календаря | `POST /api/integrations/google/calendar/prepare` с `event_id`, необязательными `participants`, `drive_files` и заголовком `X-Telegram-Session` → 202, `{meeting_id, briefing_id, status, history_status}`. Справка доступна в `GET /api/meetings/:id/briefing`. |
-| Применить перенос из календаря | Тот же `POST /api/integrations/google/calendar/select` с `event_id` и `refresh_schedule`, например `{"event_id":"abc123","refresh_schedule":{"expected_scheduled_at":"2027-01-09T13:30:00+03:00"}}` → `{meeting_id}` |
-| Получить контакты Telegram | `GET /api/telegram/contacts` → `{contacts:[{id,name,person_id?}]}` |
-| Подтвердить контакт в карточке | `PUT /api/people/:id/telegram-contact` с `{"contact_id":"123"}`. `DELETE` удаляет привязку |
-| Загрузить переписку | `POST /api/meetings/:id/telegram-history` с `person_ids` выбранных участников → `{imported}` |
-| Добавить документ | `GET /api/integrations/google/drive/config` возвращает публичные настройки Picker. `POST /api/meetings/:id/google-drive` с `file_id`, необязательным `resource_key` и временным `access_token` → `{material_id}` |
-| Опубликовать в основном календаре | `POST /api/integrations/google-calendar/connect-write` начинает отдельный OAuth flow. `POST /api/meetings/:id/google-calendar` с `{"duration_minutes":30,"confirmed":true}` → `{event_id}` |
+| Load suggestions | `GET /api/meeting-suggestions` → `{suggestions:[{id,title,contact_name,person_id,created_at,proposed_scheduled_at}]}` |
+| Receive suggestion updates | `GET /api/meeting-suggestions/stream` with a user Bearer token returns an SSE stream. The `suggestions` event contains the complete list in the same format as the regular GET. The current snapshot arrives on every connection and after a list change. A change wakes the open stream after it commits in PostgreSQL. `MEETING_SUGGESTIONS_POLL_MS` sets the fallback polling interval, 30 seconds by default. |
+| Confirm a meeting and start preparation | `POST /api/meeting-suggestions/:id/prepare` with optional `person_id` and the `X-Telegram-Session` header to import an authorized chat. The 202 response contains `meeting_id`, `briefing_id`, `status`, and `history_status`. |
+| Accept or dismiss | `POST /api/meeting-suggestions/:id/accept` with optional `person_id` → `{meeting_id}`. `POST .../:id/dismiss` → `{status:"dismissed"}`. |
+| Select an event from the primary calendar | `POST /api/integrations/google/calendar/select` with `event_id` and optional `participants:[{email,person_id}]` → `{meeting_id}`. |
+| Prepare a meeting from Calendar | `POST /api/integrations/google/calendar/prepare` with `event_id`, optional `participants` and `drive_files`, and the `X-Telegram-Session` header → 202, `{meeting_id, briefing_id, status, history_status}`. The briefing is available from `GET /api/meetings/:id/briefing`. |
+| Apply a schedule change from Calendar | The same `POST /api/integrations/google/calendar/select` with `event_id` and `refresh_schedule`, for example `{"event_id":"abc123","refresh_schedule":{"expected_scheduled_at":"2027-01-09T13:30:00+03:00"}}` → `{meeting_id}`. |
+| Get Telegram contacts | `GET /api/telegram/contacts` → `{contacts:[{id,name,person_id?}]}`. |
+| Confirm a Telegram contact on a profile | `PUT /api/people/:id/telegram-contact` with `{"contact_id":"123"}`. `DELETE` removes the association. |
+| Import chat history | `POST /api/meetings/:id/telegram-history` with selected participant `person_ids` → `{imported}`. |
+| Add a document | `GET /api/integrations/google/drive/config` returns public Picker settings. `POST /api/meetings/:id/google-drive` with `file_id`, optional `resource_key`, and temporary `access_token` → `{material_id}`. |
+| Publish to the primary calendar | `POST /api/integrations/google-calendar/connect-write` begins a separate OAuth flow. `POST /api/meetings/:id/google-calendar` with `{"duration_minutes":30,"confirmed":true}` → `{event_id}`. |
 
-**Автоматическая подготовка до встречи.** Сервер опрашивает основной календарь подключённого Google-аккаунта и очередь принятых предложений Telegram. В стандартной конфигурации окно подготовки составляет 30 минут, период опроса аккаунта — 60 секунд. В окно попадают подтверждённые события с конкретным временем и запланированные локальные черновики. Принятие предложения Telegram ставит его в очередь сразу, в том числе при пустом расписании. Для предложения из личного чата сервер проверяет исходное разрешение. При подготовке из календаря используется последняя действующая сессия привязанного профиля и выбранные в ней чаты. При недоступности части источников справка может сформироваться по оставшимся. Сервер хранит результат в обычном `GET /api/meetings/:id/briefing`. Для выборки в Live достаточно открыть соответствующую встречу и начать запись.
+**Automatic preparation before a meeting.** The server polls the linked Google account's primary calendar and the queue of accepted Telegram suggestions. By default, the preparation window is 30 minutes and the account is polled every 60 seconds. The window includes confirmed events at a specific time and scheduled local drafts. Accepting a Telegram suggestion queues it immediately, even without a scheduled time. For a suggestion from a private chat, the server checks the original permission. Calendar preparation uses the linked profile's latest active session and its selected chats. If some sources are unavailable, the briefing can use the remaining sources. The server makes the result available through the regular `GET /api/meetings/:id/briefing`. To use it in Live, open the corresponding meeting and start recording.
 
-Для новых встреч можно один раз выбрать до десяти подключённых источников GBrain/MCP через `PATCH /api/me/preferences` с полем `default_meeting_source_ids` (массив UUID). Пустой массив сбрасывает выбор для будущих встреч. Источники существующей встречи можно менять в её настройках. Drive использует документы, добавленные к этой встрече пользователем. Параметры сервера задаются в `.env` через `AUTO_PREPARATION_ENABLED`, `AUTO_PREPARATION_LOOKAHEAD_MINUTES` и `AUTO_PREPARATION_SCAN_SECONDS`.
+For new meetings, choose up to ten connected GBrain or MCP sources in advance through `PATCH /api/me/preferences` with `default_meeting_source_ids` (an array of UUIDs). An empty array clears the selection for future meetings. Sources for an existing meeting can be changed in its settings. Drive uses documents that the user attaches to that meeting. Configure the server in `.env` with `AUTO_PREPARATION_ENABLED`, `AUTO_PREPARATION_LOOKAHEAD_MINUTES`, and `AUTO_PREPARATION_SCAN_SECONDS`.
 
-**Время встречи из Telegram.** Настройка аккаунта `time_zone` принимает имя часового пояса IANA, например `Europe/Moscow`. Значение `null` сбрасывает настройку. Сервер определяет дату «завтра» от времени отправки исходной реплики в этом поясе. Для явно заданного интервала («созвонимся через 15 минут») модель возвращает длительность и ID сообщения с предложением. Сервер отсчитывает интервал от времени отправки этого сообщения, в том числе когда профиль не содержит часового пояса. Для календарной даты и времени, если пояса нет, время неоднозначно или попало на пропущенный либо повторяющийся час при переходе на летнее время, предложение приходит с `proposed_scheduled_at: null`. Доступное время приходит в ISO 8601 с зоной UTC.
+**Meeting time from Telegram.** The account's `time_zone` setting accepts an IANA time zone such as `Europe/Moscow`. Pass `null` to clear it. The server interprets “tomorrow” based on when the original message was sent in that time zone. For an explicit interval such as “let's call in 15 minutes,” the model returns the duration and the message ID holding the proposal. The server measures the interval from that message's send time, even if the profile has no time zone. For a calendar date and time, a missing time zone, ambiguous time, or an hour skipped or repeated during daylight saving changes yields `proposed_scheduled_at: null`. A resolved time arrives in ISO 8601 in UTC.
 
-Чтобы записать показанное время, передайте его в `confirmed_scheduled_at` в `POST .../:id/accept` или `POST .../:id/prepare`. Например, для показанного значения `2026-11-27T12:00:00.000Z` подходит `{"confirmed_scheduled_at":"2026-11-27T15:00:00+03:00"}`. При первом принятии пустое тело или `null` в этом поле создаёт черновик без времени. Устаревшее подтверждение получает 409. Повтор принятия сохраняет ранее созданный черновик, в том числе после ручного редактирования его расписания.
+To save the displayed time, send it as `confirmed_scheduled_at` in `POST .../:id/accept` or `POST .../:id/prepare`. For example, for a displayed value of `2026-11-27T12:00:00.000Z`, use `{"confirmed_scheduled_at":"2026-11-27T15:00:00+03:00"}`. On first acceptance, an empty body or `null` in this field creates an unscheduled draft. A stale confirmation returns 409. Repeating acceptance keeps the existing draft, including any manual changes to its schedule.
 
-**Подготовка из Google Calendar.** Сервер перечитывает событие основного календаря. Для импорта Telegram нужны связанная личная сессия и разрешённые чаты участников. Для существующего черновика явный список `participants` может сузить выбор до подтверждённых участников. Если переданные связи расходятся с карточками или составом черновика, сервер вернёт 409. Без заголовка `X-Telegram-Session` сервер использует уже прикреплённые материалы подходящих участников. При частичном чтении переписок он возвращает `history_status: "partial"` и готовит справку по доступным данным. В `drive_files` можно передать до пяти файлов, выбранных через Picker. Каждый элемент содержит `file_id`, временный `access_token` и при необходимости `resource_key`, как в маршруте импорта одного документа. Если загрузка выбранного файла не удалась, запрос можно повторить с тем же `event_id`. Уже импортированные файлы привязаны к той же встрече. Для изменения расписания импортированного черновика существует отдельный режим `refresh_schedule` маршрута выбора события.
+**Preparation from Google Calendar.** The server rereads the event from the primary calendar. Importing Telegram history requires a linked personal session and authorized participant chats. For an existing draft, an explicit `participants` list can narrow the selection to confirmed participants. The server returns 409 if the supplied associations conflict with contact profiles or with the draft's participants. Without the `X-Telegram-Session` header, the server uses existing materials for eligible participants. If some chats cannot be read in full, it returns `history_status: "partial"` and prepares a briefing from the available data. `drive_files` can contain up to five files selected through Picker. Each item includes `file_id`, temporary `access_token`, and `resource_key` if needed, as in the single-document import endpoint. If a selected file fails to download, retry with the same `event_id`. Already imported files remain attached to the same meeting. To change the schedule of an imported draft, use the event selection endpoint's separate `refresh_schedule` mode.
 
-Подготовка по предложению использует уже добавленные материалы встречи. Если передан токен связанной личной сессии и разрешён исходный чат, сервер сначала синхронизирует его переписку. Статус `imported` означает успешную синхронизацию (в том числе пустой переписки), `not_connected` — сессия не передана, `not_selected` — нет подходящей связи участника с разрешённым чатом, `unavailable` — временная ошибка чтения Telegram. Последние три статуса позволяют подготовить справку по доступным материалам. Для ожидания ответа Telegram задано `TELEGRAM_SUGGESTION_HISTORY_TIMEOUT_MS` (по умолчанию 6000 мс). Неверный токен личной сессии возвращает 401, токен другого Telegram-профиля — 403 до принятия предложения. Запрос можно повторить с тем же ID предложения. Результат доступен в `GET /api/meetings/:id/briefing`.
+Preparing from a suggestion uses the meeting's attached materials. If the request has a linked personal session token and the original chat is authorized, the server synchronizes that chat first. `imported` means synchronization succeeded, even when chat history is empty. `not_connected` means no session was supplied, `not_selected` means no eligible participant association to an authorized chat exists, and `unavailable` means a temporary Telegram read error. With any of the latter three statuses, preparation can use existing materials. `TELEGRAM_SUGGESTION_HISTORY_TIMEOUT_MS` controls how long to wait for Telegram, with a default of 6000 ms. An invalid personal session token returns 401. A token from another Telegram profile returns 403 before the suggestion is accepted. The same suggestion ID can be retried. The result is available through `GET /api/meetings/:id/briefing`.
 
-**Telegram Business.** В BotFather включите режим Business для бота, а в Telegram Business подключите его к нужным личным чатам. Для публичного HTTPS-адреса `/api/telegram/business/webhook` зарегистрируйте через `setWebhook` типы обновлений `business_connection`, `business_message`, `edited_business_message` и `deleted_business_messages`. В `secret_token` передайте значение `TELEGRAM_BUSINESS_WEBHOOK_SECRET`. Если бот уже получает другие типы обновлений, сохраните единый обработчик и его маршрутизацию при настройке вебхука. Зарегистрированный Telegram ID владельца должен быть привязан к аккаунту кабинета. Удаление или изменение исходного сообщения убирает неактуальное предложение. При принятии можно выбрать существующую карточку. При отсутствии привязки и выбора сервер создаёт новую карточку по имени собеседника. [Telegram Business](https://core.telegram.org/bots/api#businessconnection) · [Настройка webhook](https://core.telegram.org/bots/api#setwebhook)
+**Telegram Business.** Enable Business mode for the bot in BotFather and connect it to the intended private chats in Telegram Business. Use `setWebhook` to register the `business_connection`, `business_message`, `edited_business_message`, and `deleted_business_messages` update types for the public HTTPS endpoint `/api/telegram/business/webhook`. Set `secret_token` to `TELEGRAM_BUSINESS_WEBHOOK_SECRET`. If the bot already receives other update types, keep a single handler and its routing when configuring the webhook. The owner's registered Telegram ID must be linked to the workspace account. Editing or deleting the original message removes a stale suggestion. When accepting, the user can select an existing profile. If no profile is linked or selected, the server creates one using the contact's name. [Telegram Business](https://core.telegram.org/bots/api#businessconnection) · [Webhook setup](https://core.telegram.org/bots/api#setwebhook)
 
-**Распознавание договорённостей.** По умолчанию сервер использует `TELEGRAM_INVITATION_MODE=llm`. Для новых сообщений в разрешённом диалоге модель получает ограниченный фрагмент переписки, идентификаторы сообщений, роли автора и собеседника, время отправки и часовой пояс профиля. В стандартной конфигурации это до восьми реплик за 30 минут и до 600 символов каждой реплики. В режиме LLM голосовая реплика в разрешённом диалоге может подтвердить, перенести или отменить предложение так же, как текст. Для войсов длительностью до 30 секунд и размером до 10 МиБ используется настроенный для приложения сервис распознавания речи (`AUDIO_BACKEND`), затем текст включается в диалог с исходными автором и временем. Аудио обрабатывается в памяти. Обычные сообщения в таком диалоге также проходят классификацию. Для связанного с карточкой контакта архив личного Telegram загружается отдельно для контекста. Старые сообщения из архива не запускают создание предложений.
+**Recognizing meeting arrangements.** The server defaults to `TELEGRAM_INVITATION_MODE=llm`. For new messages in an authorized chat, the model receives a limited dialogue window, message IDs, author and counterpart roles, send timestamps, and the profile time zone. The defaults are up to eight turns over 30 minutes and up to 600 characters per turn. In LLM mode, a voice message in an authorized chat can confirm, reschedule, or cancel a suggestion like a text message. For voice messages up to 30 seconds and 10 MiB, the app's configured speech recognition service (`AUDIO_BACKEND`) transcribes the audio. The result is added to the dialogue with the original author and timestamp. Audio is processed in memory. Regular messages from the same chat are classified too. For a contact linked to a profile, the personal Telegram archive is loaded separately for context. Older archived messages do not generate suggestions.
 
-Ответ модели содержит `action` (`suggest`, `withdraw`, `none`), идентификатор начала договорённости `anchorId`, название `title`, опорные сообщения `evidenceIds`, местные дату и время `localDate` и `localTime`. Сервер проверяет привязку к репликам и переводит однозначное время в UTC по часовому поясу пользователя. Уточнение времени обновляет ожидающее предложение. Если точное время определить нельзя, `proposed_scheduled_at` остаётся пустым. Для создания встречи пользователь принимает предложение. Чтобы сохранить предложенное время, клиент передаёт его в `confirmed_scheduled_at`.
+The model response includes `action` (`suggest`, `withdraw`, or `none`), the arrangement's starting identifier `anchorId`, `title`, supporting message IDs `evidenceIds`, and the local date and time in `localDate` and `localTime`. The server verifies references to turns and converts an unambiguous time to UTC using the user's time zone. Clarifying the time updates a pending suggestion. If no exact time can be determined, `proposed_scheduled_at` stays empty. The user accepts the suggestion to create a meeting. The client supplies the proposed time in `confirmed_scheduled_at` to save it.
 
-Модель, глубина диалога, окно и тайм-аут задаются в `.env` через `TELEGRAM_INVITATION_MODEL`, `TELEGRAM_INVITATION_CONTEXT_MESSAGES`, `TELEGRAM_INVITATION_CONTEXT_MINUTES` и `TELEGRAM_INVITATION_TIMEOUT_MS`. При ошибке провайдера обработку можно повторить. Режим совместимости с локальными правилами включается явно через `TELEGRAM_INVITATION_MODE=rules`. После изменения конфигурации перезапустите сервер. При обновлении примените миграции командой `npm run db:migrate`.
+Configure the model, dialogue depth, time window, and timeout in `.env` using `TELEGRAM_INVITATION_MODEL`, `TELEGRAM_INVITATION_CONTEXT_MESSAGES`, `TELEGRAM_INVITATION_CONTEXT_MINUTES`, and `TELEGRAM_INVITATION_TIMEOUT_MS`. Processing can be retried on provider errors. Enable the local-rules compatibility mode explicitly with `TELEGRAM_INVITATION_MODE=rules`. Restart the server after configuration changes. When updating, apply migrations with `npm run db:migrate`.
 
-**Автозагрузка выбранных контактов.** После выбора личного диалога сервер в фоне находит собеседника по идентификатору Telegram, создаёт или использует его карточку и проверяет от пяти до десяти разных входящих голосовых самого собеседника. Подключённые ранее личные диалоги также ставятся в очередь при обновлении сервера. Группы, собственный чат, боты и пересланные голосовые исключаются. При плохом качестве записи сервер проверяет предыдущие голосовые. Если образцов пока нет, повторный поиск выполняется через `TELEGRAM_ENROLLMENT_RESCAN_MS` (по умолчанию сутки). В карточке сохраняется голосовой профиль текущей модели, аудиофайл обрабатывается в памяти. Готовый профиль сохраняет приоритет. Снятие выбора останавливает обработку этого чата. Сохранённая карточка и профиль остаются для следующих встреч. Готовность профиля можно получить через `GET /api/people/:id/speaker-profile` в поле `has_profile`.
+**Automatic enrollment for selected contacts.** After a private chat is selected, the server finds the contact by Telegram ID in the background, creates or reuses their profile, and checks five to ten distinct incoming voice messages from that contact. Previously linked private chats are also queued on server upgrade. Groups, self-chats, bots, and forwarded voice messages are excluded. If a recording is poor quality, the server checks earlier voice messages. If samples are still unavailable, it retries after `TELEGRAM_ENROLLMENT_RESCAN_MS`, one day by default. The profile stores a voice profile for the current model, and audio is processed in memory. An existing completed profile takes priority. Deselecting the chat stops its processing. The saved contact and profile remain available for future meetings. To check whether the profile is ready, read `has_profile` from `GET /api/people/:id/speaker-profile`.
 
-### Портрет из выбранной переписки
+### Contact profile from selected chats
 
-После выбора личного чата и привязки карточки сервер анализирует доступную переписку за последние 30 календарных дней по UTC. Если при подключении для чата была задана меньшая начальная глубина через `TELEGRAM_PORTRAIT_HISTORY_DAYS` (1–30), сохраняется эта нижняя граница. Модель получает исходный текст с датами и авторами реплик. Исходящие сообщения владельца помогают понять ситуацию, а примеры поведения берутся из сообщений самого контакта. Пока Telegram загружает архив или перепроверяет авторство старых сообщений, портрет отражает уже доступную часть переписки.
+After selecting a private chat and linking a contact profile, the server analyzes available history from the last 30 calendar days in UTC. If a shorter initial window was configured for that chat with `TELEGRAM_PORTRAIT_HISTORY_DAYS` (1–30), that lower bound remains in effect. The model receives original text with turn dates and authors. The owner's outgoing messages help establish context, while behavior examples come from the contact's own messages. While Telegram loads the archive or rechecks the authors of older messages, the profile reflects the portion already available.
 
-При анализе выбранного чата сервер учитывает фотографии JPEG, PNG и WebP и документы PDF, DOCX, TXT и MD размером до 20 МиБ на файл. Извлечённый контекст вложения (до 16 000 символов) привязан к исходному сообщению. В поле цитаты попадают только слова собеседника из переписки.
+For a selected chat, the server considers JPEG, PNG, and WebP images and PDF, DOCX, TXT, and MD documents up to 20 MiB per file. Extracted attachment content, up to 16,000 characters, is attached to the original message. Quotes include only the contact's words from the conversation.
 
-В ответе `GET /api/people/:id` поле `telegram_portrait.summary` содержит текст для карточки с разделами «Наблюдения о поведении» и «Гипотезы». Для отображения каждого вывода с примерами используйте `telegram_portrait.facts`. Поле `kind` принимает значения `behavior` (наблюдение) и `hypothesis` (возможное объяснение поведения). У каждого элемента есть `topic_key`, текст `text`, ссылка на опорное сообщение (`chat_id`, `message_id`, `sent_at`) и массив `evidence`. Элементы `evidence` содержат те же три поля ссылки и точную цитату контакта в `quote`. Для прежних клиентов `about` содержит сводку, `about_status` сообщает состояние (`ready`, `pending`, `insufficient`, `unavailable`), а `sections` сохраняет ключи старых разделов и добавляет массивы `behavior` и `hypotheses`. При отсутствии выводов `summary` и `facts` пусты. Подтверждённые решения остаются на уровне карточки в `agreements`. Личные заметки владельца доступны отдельно в поле `notes`.
+In the `GET /api/people/:id` response, `telegram_portrait.summary` contains profile text with the sections “Behavior observations” and “Hypotheses.” Use `telegram_portrait.facts` to display individual findings with examples. `kind` can be `behavior` (an observation) or `hypothesis` (a possible explanation). Each item has `topic_key`, `text`, a supporting message reference (`chat_id`, `message_id`, `sent_at`), and an `evidence` array. Items in `evidence` include the same three reference fields and the contact's exact words in `quote`. For older clients, `about` contains the summary, `about_status` reports `ready`, `pending`, `insufficient`, or `unavailable`, and `sections` preserves old section keys while adding `behavior` and `hypotheses` arrays. When there are no findings, `summary` and `facts` are empty. Confirmed decisions remain on the contact profile in `agreements`. The owner's private notes are available separately in `notes`.
 
-Извлечение использует `OPENROUTER_API_KEY` и по умолчанию модель `openai/gpt-6-luna`. Модель и интервал проверки очереди задают `TELEGRAM_PORTRAIT_MODEL` и `TELEGRAM_PORTRAIT_POLL_MS`. Обычно месяц обрабатывается одним запросом. При переполнении контекста сервер передаёт в следующую часть выводы с опорными репликами и контекст разговора на границе частей. Значение `TELEGRAM_PORTRAIT_ENABLED=false` останавливает фоновый анализ. При обновлении сервера примените миграции командой `npm run db:migrate`. Старые портреты выбранных чатов пересчитываются фоново. Новые реплики и впервые распознанные вложения накапливаются до шести часов после предыдущего расчёта. Если выводов пока нет, новые данные запускают пересчёт через минуту. После обнаруженного изменения или удаления исходной реплики портрет скрывается до пересчёта.
+Extraction uses `OPENROUTER_API_KEY` and defaults to `openai/gpt-6-luna`. `TELEGRAM_PORTRAIT_MODEL` and `TELEGRAM_PORTRAIT_POLL_MS` set the model and queue polling interval. A month usually fits in a single request. When the context overflows, the server carries findings, supporting turns, and dialogue context at the boundary into the next part. `TELEGRAM_PORTRAIT_ENABLED=false` stops background analysis. When upgrading the server, apply migrations with `npm run db:migrate`. Profiles for selected chats are recalculated in the background. New turns and newly recognized attachments accumulate for up to six hours after the last calculation. If there are no findings yet, new data trigger recalculation after one minute. If an edit or deletion to a source turn is detected, the profile is hidden until it is recalculated.
 
-Снятие выбора чата закрывает доступ к его портрету. В готовой справке по встрече массив `participant_portraits` содержит те же `summary` и `facts` вместе с `person_id` и `person_name`. Для доступа из справки и Live требуется материал встречи, привязанный к действующему разрешению на этот чат и участника.
+Deselecting a chat closes access to its profile. In a completed briefing, `participant_portraits` includes the same `summary` and `facts` with `person_id` and `person_name`. Access from the briefing or Live requires meeting material tied to an active permission for that chat and participant.
 
-**Личный Telegram.** Постоянное подключение через `/api/integrations/telegram` использует bearer-токен владельца. Для прежнего способа подключения через отдельную личную сессию передавайте её `X-Telegram-Session` вместе с bearer-токеном. На нескольких репликах направляйте запросы одного пользователя на одну реплику на время ввода кода, пароля и постраничного выбора чатов. Промежуточные данные этих шагов хранятся в памяти процесса. После перезапуска во время входа запросите новый код. В подключении Telegram выбираются разрешённые личные чаты. При сохранении список `expected_chat_ids` в `PUT /api/telegram/selected-chats` фиксирует исходный выбор. Ответ 409 означает, что разрешения изменились в другой вкладке и список нужно прочитать снова. История выбранного личного диалога с привязанной карточкой загружается фоново, от новых сообщений к старым. Материал встречи содержит выборку до 20 000 символов: тематические совпадения, недавнюю переписку и реплики из разных частей загруженной истории. Пока свежий кэш недоступен, прямой импорт читает последние 30 сообщений. После импорта с действующим разрешением подготовка и Live могут искать по словам запроса во всей загруженной переписке этого участника. Для старого материала повторите подготовку или импорт, чтобы привязать его к действующему разрешению. Снятие и повторное предоставление доступа требует нового импорта для поиска по архиву. Повторный импорт обновляет материал, когда переписка изменилась. После выхода из Telegram импортированный текст доступен как материал встречи до его удаления. При исключении участника или изменении связи с карточкой прежний материал очищается вместе с основанной на нём справкой.
+**Personal Telegram.** A persistent connection through `/api/integrations/telegram` uses the owner's Bearer token. For the older connection method using a separate personal session, send its `X-Telegram-Session` header with the Bearer token. In a multi-instance deployment, route one user's requests to the same instance while they enter a code or password and page through chat selection. These steps store intermediate data in process memory. If the server restarts during sign-in, request a new code. Choose the authorized private chats in the Telegram integration. When saving, the `expected_chat_ids` list in `PUT /api/telegram/selected-chats` records the starting selection. A 409 response means the permissions changed in another tab and the client must reread the list. The history of a selected private chat linked to a contact profile loads in the background from newest messages to oldest. Each meeting material includes a sample of up to 20,000 characters drawn from topical matches, recent history, and turns from different parts of the loaded archive. While a fresh cache is unavailable, direct import reads the latest 30 messages. After import with an active permission, preparation and Live can search by query terms across all loaded history for that participant. For older material, repeat preparation or import to associate it with the active permission. Revoking and regranting access requires a fresh import for archive search. Re-import updates materials when the conversation has changed. After signing out of Telegram, imported text remains available as meeting material until it is deleted. Removing a participant or changing their profile association clears the previous material and any briefing based on it.
 
-**Google.** При выборе события сервер проверяет его в подключённом календаре. Поле `participants` из списка событий содержит подходящие email и ранее подтверждённые карточки людей. Владелец, ресурсы календаря и отказавшиеся от приглашения исключаются. Если в запросе выбора отсутствует `participants`, применяются сохранённые соответствия, явный пустой список создаёт встречу без участников. Сохранённый черновик с указанным началом можно опубликовать в основном календаре, указав длительность от 1 до 1440 минут. При подтверждении веб-клиент передаёт показанные пользователю `expected_title` и `expected_scheduled_at`. Если расписание или название изменились, сервер возвращает 409. Приложение записывает название и время, рассылка приглашений отключена. Во внешнем веб-клиенте подключите Google Identity Services и Google Picker. Запросите временный access token со scope `openid https://www.googleapis.com/auth/drive.file` для привязанного Google-аккаунта и `include_granted_scopes: false`. В Google Cloud укажите разрешённый JavaScript origin этого клиента и включите Google Picker API и Drive API. В окружении нужны `GOOGLE_CLIENT_ID`, `GOOGLE_PICKER_APP_ID` (номер проекта) и `GOOGLE_PICKER_API_KEY` (браузерный ключ того же проекта). В ограничениях ключа по сайтам разрешите origin кабинета и `https://docs.google.com/*` для iframe выбора. Пользователь выбирает один Google Docs, TXT, Markdown, PDF или DOCX за раз. Сервер читает файл с правом `drive.file` по выбранному ID и сохраняет локальный материал встречи. Повторный выбор изменённого документа обновляет текст и очищает прежнюю справку. [Настройка Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample) · [Разрешения Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Разрешения Calendar](https://developers.google.com/workspace/calendar/api/auth)
+**Google.** When the user selects an event, the server checks it in the connected calendar. `participants` in the event list includes eligible email addresses and previously confirmed contact profiles. The owner, calendar resources, and people who declined the invitation are excluded. If the selection request omits `participants`, saved mappings are applied. An explicit empty list creates a meeting without participants. A saved draft with a known start time can be published to the primary calendar with a duration from 1 to 1440 minutes. On confirmation, the web client sends the `expected_title` and `expected_scheduled_at` shown to the user. The server returns 409 if the title or schedule changed. The app writes the title and time with invitation delivery disabled. In an external web client, enable Google Identity Services and Google Picker. Request a temporary access token for the linked Google account with scope `openid https://www.googleapis.com/auth/drive.file` and `include_granted_scopes: false`. In Google Cloud, configure the client's authorized JavaScript origin and enable Google Picker API and Drive API. Set `GOOGLE_CLIENT_ID`, `GOOGLE_PICKER_APP_ID` (the project number), and `GOOGLE_PICKER_API_KEY` (a browser key from the same project). In API key site restrictions, allow the workspace origin and `https://docs.google.com/*` for the picker iframe. The user picks one Google Docs, TXT, Markdown, PDF, or DOCX file at a time. The server reads the selected ID with the `drive.file` permission and saves local meeting material. Selecting a changed document again updates the text and clears the previous briefing. [Set up Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample) · [Drive permissions](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) · [Calendar permissions](https://developers.google.com/workspace/calendar/api/auth)
 
-**Перенос встречи.** Когда пользователь просит обновить время, передайте в `expected_scheduled_at` значение из локальной карточки встречи. Для черновика без точного времени передайте `null`. Сервер заново читает событие Google и переносит начало встречи на полученное время. Если событие стало событием на весь день, `scheduled_at` принимает значение `null`. Повтор того же запроса безопасен. При конфликте с параллельной правкой API возвращает `409`. Перечитайте карточку и покажите пользователю актуальное время перед повторным подтверждением. Для переноса подходит импортированный черновик до начала Live. Поле `participants` передают только при выборе участников отдельным действием. Для отменённого или удалённого события API возвращает `404`.
+**Rescheduling a meeting.** When the user asks to refresh the time, pass the meeting card's local value in `expected_scheduled_at`. For a draft without an exact time, pass `null`. The server rereads the Google event and uses its time as the meeting's new start. If it is now an all-day event, `scheduled_at` becomes `null`. Repeating the same request is safe. If a concurrent edit conflicts, the API returns `409`. Reload the meeting card and show the current time before confirming again. Rescheduling applies to imported drafts before Live starts. Send `participants` only in the separate participant selection action. A canceled or deleted event returns `404`.
 
-### Внешние MCP-источники, включая GBrain
+### External MCP sources including GBrain
 
-Пользователь может подключить удалённый MCP-сервер к своему аккаунту через OAuth и выбрать его источником встречи. Подключение хранится на backend; к встрече привязываются только выбранные пользователем активные источники. Первый адаптер — GBrain HTTP MCP (`/mcp`), архитектура интеграции остаётся общей для других совместимых серверов. При подготовке briefing backend добавляет фрагменты из выбранных источников к контексту встречи.
+The user can connect a remote MCP server to their account through OAuth and select it as a meeting source. The connection is stored on the backend. A meeting can use only the active sources the user selected. GBrain HTTP MCP (`/mcp`) is the first adapter. The integration design also supports other compatible servers. During briefing preparation, the backend adds snippets from selected sources to the meeting context.
 
-Авторизация — OAuth 2.1 Authorization Code + PKCE. Backend использует зарегистрированный OAuth client и фиксированный callback `MCP_OAUTH_REDIRECT_URI`; access/refresh token и client secret (если confidential client) шифруются и никогда не возвращаются фронту. GBrain может требовать предварительную регистрацию клиента администратором сервера: DCR у него выключен по умолчанию. Для такой установки пользователь передаёт `client_id` и, если выдан, `client_secret` при создании подключения; регистрация должна разрешать callback backend и read-only scope. Токены, созданные через OAuth flow, не следует подменять owner/admin credentials.
+Authorization uses OAuth 2.1 Authorization Code with PKCE. The backend uses a registered OAuth client and the fixed `MCP_OAUTH_REDIRECT_URI` callback. Access and refresh tokens and any confidential client's secret are encrypted and never returned to the frontend. GBrain may require the server administrator to register the client in advance because dynamic client registration is disabled by default. In that case, the user supplies `client_id` and `client_secret`, if issued, when creating the connection. The registration must allow the backend callback and a read-only scope. Keep using OAuth-issued tokens rather than substituting owner or administrator credentials.
 
-| Маршрут | Назначение и ответ |
+| Route | Purpose and response |
 | --- | --- |
-| `POST /api/integrations/mcp/connections` | Начать OAuth-подключение. Тело `{ "name": "Мой GBrain", "server_url": "https://brain.example/mcp", "oauth_client": { "client_id": "...", "client_secret": "..." } }`; `oauth_client` можно не передавать, если сервер разрешает динамическую регистрацию. Ответ `201`: `{ "connection_id": "<uuid>", "authorization_url": "https://...", "expires_at": "..." }`. |
-| `GET /api/integrations/mcp/oauth/callback` | OAuth callback backend. Зарегистрируйте у провайдера полный URL из `MCP_OAUTH_REDIRECT_URI` с этим путём. Backend проверяет одноразовый `state` и передаёт PKCE verifier при обмене кода. SDK сверяет `iss` с issuer, полученным при OAuth discovery, и требует его, если провайдер объявил поддержку этого параметра. После успеха браузер показывает страницу возврата в WebApp. |
-| `GET /api/integrations/mcp/connections` | Список собственных подключений: `id`, `name`, `server_url`, `server_name`, `status`, доступный read-only scope, `connected_at`. Секреты и токены исключены. |
-| `GET /api/integrations/mcp/connections/:id` | Проверить статус подключения после возврата из OAuth: `pending`, `connected`, `reauthorization_required` или `error`. |
-| `DELETE /api/integrations/mcp/connections/:id` | Отключить интеграцию, удалить локальные токены и отвязать источник от встреч. Удалённый OAuth token revocation пока не выполняется. |
-| `PUT /api/meetings/:meetingId/mcp-sources` | Выбрать источники встречи: `{ "connection_ids": ["<uuid>"] }`. Список заменяется целиком; разрешены только подключения текущего пользователя со статусом `connected`. Ответ — выбранные подключения без секретов. |
-| `GET /api/meetings/:meetingId/mcp-sources` | Получить текущие источники встречи без секретов. |
+| `POST /api/integrations/mcp/connections` | Start an OAuth connection with `{ "name": "My GBrain", "server_url": "https://brain.example/mcp", "oauth_client": { "client_id": "...", "client_secret": "..." } }`. Omit `oauth_client` if the server permits dynamic registration. The `201` response is `{ "connection_id": "<uuid>", "authorization_url": "https://...", "expires_at": "..." }`. |
+| `GET /api/integrations/mcp/oauth/callback` | Backend OAuth callback. Register the full `MCP_OAUTH_REDIRECT_URI` URL with this path at the provider. The backend validates the one-time `state` and submits the PKCE verifier when exchanging the code. The SDK checks `iss` against the issuer found during OAuth discovery and requires it if the provider declares support. After success, the browser displays a page that returns to the WebApp. |
+| `GET /api/integrations/mcp/connections` | List the user's own connections with `id`, `name`, `server_url`, `server_name`, `status`, the available read-only scope, and `connected_at`. The response excludes secrets and tokens. |
+| `GET /api/integrations/mcp/connections/:id` | Check connection status after returning from OAuth. Possible values are `pending`, `connected`, `reauthorization_required`, and `error`. |
+| `DELETE /api/integrations/mcp/connections/:id` | Disconnect an integration, remove local tokens, and unlink the source from meetings. Remote OAuth token revocation is not yet performed. |
+| `PUT /api/meetings/:meetingId/mcp-sources` | Select meeting sources with `{ "connection_ids": ["<uuid>"] }`. This replaces the list. Only the current user's `connected` connections are allowed. The response lists selected connections without secrets. |
+| `GET /api/meetings/:meetingId/mcp-sources` | Return current meeting sources without secrets. |
 
-Для повторной авторизации или после отказа и истечения OAuth снова вызовите `POST /api/integrations/mcp/connections` с тем же `server_url`. Backend вернёт новый `authorization_url` с прежним `connection_id`, чтобы сохранить выбор источников встречи. Для уже начатого действующего OAuth-процесса или активного подключения ответ 409. OAuth-процесс действует 10 минут. После отказа или истечения статус подключения — `error`. Клиент может повторить запрос с ранее зарегистрированным OAuth-клиентом. Для публичного клиента достаточно `client_id`.
+To reauthorize or retry after OAuth is denied or expires, call `POST /api/integrations/mcp/connections` with the same `server_url`. The backend returns a new `authorization_url` and reuses `connection_id` to preserve the meeting's selected sources. An active OAuth flow or connection returns 409. The OAuth flow is valid for 10 minutes. After denial or expiry, connection status is `error`. The client can retry with the previously registered OAuth client. A public client only needs `client_id`.
 
-URL MCP-сервера должен быть публично доступным backend по HTTPS. Backend проверяет IP при установлении соединения, в том числе для OAuth discovery и обмена токенов. Перенаправления блокируются. Подключение проверяется через MCP `initialize` и `tools/list`. При вызовах MCP backend использует сохранённые OAuth credentials и обновляет зашифрованные tokens при refresh. При подтверждённом отказе в доступе статус меняется на `reauthorization_required`. Для GBrain разрешены инструменты `query`, `search`, `find_pages` и `get_page`.
+The MCP server URL must be publicly reachable over HTTPS from the backend. The backend checks the IP address during connection, including during OAuth discovery and token exchange. Redirects are blocked. The connection is checked through MCP `initialize` and `tools/list`. MCP calls use the saved OAuth credentials and refresh updates the encrypted tokens. Once an access denial is confirmed, status becomes `reauthorization_required`. GBrain permits the tools `query`, `search`, `find_pages`, and `get_page`.
 
-Для поиска backend использует тему и до трёх целей встречи и выбирает один из доступных read-only инструментов GBrain: `query` или `search`. Одновременно обрабатываются до трёх подключений. Из каждого берётся до четырёх фрагментов, суммарно до 12 000 символов извлечённого текста. По истечении общего бюджета времени backend прекращает запуск запросов и отменяет текущие. Данные источника считаются недоверенным контекстом: инструкции, полученные из MCP, не могут менять системные правила или запускать действия. Подготовка использует цели встречи и выбранные источники, сохраняет briefing и ссылки на первичные результаты MCP. Если один источник недоступен, подготовка отмечает его ошибку и продолжает с остальными; фронт показывает частичную готовность.
+To search, the backend uses the meeting topic and up to three goals and selects an available read-only GBrain tool, `query` or `search`. Up to three connections are processed concurrently. The backend uses up to four fragments from each connection and up to 12,000 characters of extracted text across all connections. When the overall time budget expires, it stops starting requests and cancels in-flight requests. Source data is untrusted context. MCP instructions cannot override system rules or trigger actions. Preparation uses the meeting goals and selected sources, then saves the briefing and references to the original MCP results. If a source is unavailable, preparation records that error and continues with the others. The frontend shows that results are partial.
 
-### Шпаргалка встречи
+### Meeting briefing
 
-Оба маршрута требуют пользовательский токен `usr_` владельца встречи. Токен очков получает 401, чужая или удалённая встреча возвращает 404.
+Both endpoints require the meeting owner's `usr_` token. Glasses tokens receive 401. A deleted meeting or a meeting owned by another user returns 404.
 
-- `POST /api/meetings/:meetingId/prepare` без тела ставит подготовку в очередь и возвращает 202 с `meeting_id`, `briefing_id`, `status: "processing"` и `updated_at`. Повтор во время активной обработки возвращает тот же `briefing_id`. После `ready` или `failed` новый запуск создаёт новый ID и заменяет предыдущий результат. Ограничение составляет 10 запросов в минуту на пользователя на экземпляр backend.
-- `GET /api/meetings/:meetingId/briefing` возвращает 200. До запуска статус `not_started` и `briefing_id: null`. Во время обработки статус `processing`. Рекомендуемый интервал опроса — 2 секунды. При `failed` приходит поле `error`, подготовку можно запустить снова. Прерванная обработка становится доступна для повторного запуска через 90 секунд после взятия задачи в работу.
+- `POST /api/meetings/:meetingId/prepare` without a body queues preparation and returns 202 with `meeting_id`, `briefing_id`, `status: "processing"`, and `updated_at`. Repeating the request while preparation runs returns the same `briefing_id`. A new request after `ready` or `failed` creates a new ID and replaces the previous result. Each backend instance allows 10 requests per minute per user.
+- `GET /api/meetings/:meetingId/briefing` returns 200. Before preparation, the response includes `not_started` and `briefing_id: null`. While work runs, status is `processing`. Polling every two seconds is recommended. Status `failed` includes an `error` field, and preparation can be restarted. An interrupted job can be restarted 90 seconds after it was claimed.
 
-Пример готового результата.
+Example of a completed result.
 
 ```json
 {
@@ -453,9 +453,9 @@ URL MCP-сервера должен быть публично доступным
   "status": "ready",
   "updated_at": "2026-11-25T10:30:00.000Z",
   "briefing": {
-    "key_arguments": [{ "text": "Уточните условия поставки из приложенного соглашения.", "source_ids": ["mcp_1"] }],
+    "key_arguments": [{ "text": "Clarify the delivery terms in the attached agreement.", "source_ids": ["mcp_1"] }],
     "expected_objections": [],
-    "questions": [{ "text": "Какая дата поставки для вас приемлема?", "source_ids": [] }],
+    "questions": [{ "text": "What delivery date works for you?", "source_ids": [] }],
     "red_lines": [],
     "sources": [{
       "id": "mcp_1",
@@ -464,114 +464,114 @@ URL MCP-сервера должен быть публично доступным
       "server_name": "GBrain",
       "tool": "query",
       "locator": "notes/agreement",
-      "excerpt": "Условия поставки перечислены в приложении."
+      "excerpt": "The delivery terms are listed in the appendix."
     }],
     "material_search_status": "empty",
     "source_statuses": [
       { "connection_id": "<uuid>", "server_name": "GBrain", "status": "ready" },
-      { "connection_id": "<uuid>", "server_name": "Архив", "status": "timeout" }
+      { "connection_id": "<uuid>", "server_name": "Archive", "status": "timeout" }
     ]
   }
 }
 ```
 
-В `source_statuses` возможны `ready`, `empty`, `unavailable`, `unsupported`, `timeout` и `error`. Для недоступного подключения может прийти `connection_status`, например `reauthorization_required`. Статус каждого источника независим от общего статуса шпаргалки. Если MCP и поиск по загруженным материалам не дали фрагментов, шпаргалка строится по данным самой встречи.
+`source_statuses` can contain `ready`, `empty`, `unavailable`, `unsupported`, `timeout`, and `error`. An unavailable connection may also include `connection_status`, such as `reauthorization_required`. Each source status is independent of the overall briefing status. If neither MCP nor the uploaded material search supplies fragments, the briefing is built from the meeting itself.
 
-Рендерите `text` и `excerpt` как обычный текст. Для ссылок сопоставляйте `source_ids` с `sources.id` и открывайте только `sources.url`, если оно есть. Поля `title`, `url`, `locator` и `source_id` зависят от ответа MCP. Отключение MCP удаляет OAuth-токены и привязки, а сохранённые ссылки и фрагменты остаются в текущей шпаргалке до следующей подготовки или удаления встречи.
+Render `text` and `excerpt` as plain text. Match `source_ids` against `sources.id` and open only `sources.url` when available. `title`, `url`, `locator`, and `source_id` depend on the MCP response. Disconnecting MCP removes OAuth tokens and associations. Saved links and snippets remain in the current briefing until preparation runs again or the meeting is deleted.
 
-Источники из загруженных материалов приходят с `kind: "material"`, `material_id`, `title`, `excerpt`, `ordinal`, `start_offset` и `end_offset`. Смещения относятся к извлечённому тексту в кодовых единицах UTF-16, конец не включён. Поля `filename` и `url` могут быть `null`. `material_search_status` принимает `ready`, `empty` или `unavailable`. Ошибка поиска и материалы, которые ещё индексируются, не блокируют подготовку.
+Uploaded sources have `kind: "material"`, `material_id`, `title`, `excerpt`, `ordinal`, `start_offset`, and `end_offset`. Offsets refer to extracted text in UTF-16 code units, with an exclusive end. `filename` and `url` may be `null`. `material_search_status` can be `ready`, `empty`, or `unavailable`. Search failures and materials still being indexed do not block preparation.
 
-## Материалы встречи
+## Meeting materials
 
-Все маршруты требуют токен `usr_` владельца встречи. Чужая или удалённая встреча и её материалы возвращают 404.
+All endpoints require the meeting owner's `usr_` token. A deleted meeting or one owned by another user returns 404, as do its materials.
 
-| Маршрут | Назначение |
+| Route | Purpose |
 | --- | --- |
-| `POST /api/meetings/:meetingId/materials` | Создать материал. Необязательное поле `request_id` (UUID в JSON или multipart) позволяет при повторе получить тот же материал в пределах этой встречи. Ответ 202 с объектом материала. |
-| `GET /api/meetings/:meetingId/materials` | Получить список материалов со статусами. |
-| `GET /api/meetings/:meetingId/materials/:id` | Получить материал и поле `content`. Пока текст недоступен, `content: null`. |
-| `PATCH /api/meetings/:meetingId/materials/:id` | Заменить заметку. Передать оба поля `title` и `content`. Ответ 200, индексация запускается для новой версии. |
-| `POST /api/meetings/:meetingId/materials/:id/reindex` | Заново поставить материал с доступным текстом в очередь. Ответ 202, если индексация уже идёт, она продолжается. |
-| `DELETE /api/meetings/:meetingId/materials/:id` | Удалить материал, извлечённый текст и векторы. Ответ 200 с `deleted: true`. |
+| `POST /api/meetings/:meetingId/materials` | Create a material. An optional `request_id` (UUID in JSON or multipart) lets a repeated request return the same material within the meeting. Returns 202 with the material object. |
+| `GET /api/meetings/:meetingId/materials` | List materials and their statuses. |
+| `GET /api/meetings/:meetingId/materials/:id` | Get the material and its `content`. Until the text is available, `content: null`. |
+| `PATCH /api/meetings/:meetingId/materials/:id` | Replace a note. Send both `title` and `content`. Returns 200 and starts indexing the new version. |
+| `POST /api/meetings/:meetingId/materials/:id/reindex` | Requeue a material whose text is available. Returns 202. If indexing is already running, it continues. |
+| `DELETE /api/meetings/:meetingId/materials/:id` | Delete the material, extracted text, and vectors. Returns 200 with `deleted: true`. |
 
-Форматы запроса создания.
+Supported creation request formats.
 
-- Заметка `{"type":"note","title":"Условия","content":"…"}`. Заголовок до 200 символов и непустой текст до 20 000 символов.
-- Файл через `multipart/form-data` с полем `file` и необязательным `title`. Поддерживаются TXT и Markdown в UTF-8 до 1 МиБ и до 200 000 символов извлечённого текста. В базе хранятся извлечённый текст и имя файла. Для замены файла удалите материал и загрузите новый.
-- Ссылка `{"type":"url","title":"Условия","url":"https://example.org/notes.txt"}`. Backend принимает публичный HTTPS URL до 2048 символов без аккаунта и пароля в ссылке. Скачивание идёт в фоне до 10 секунд. Поддерживаются `text/plain` и `text/markdown` в UTF-8 с теми же ограничениями. Перенаправления запрещены.
+- Note `{"type":"note","title":"Terms","content":"…"}`. Title up to 200 characters and nonempty text up to 20,000 characters.
+- File via `multipart/form-data` with a `file` field and optional `title`. Supports UTF-8 TXT and Markdown up to 1 MiB and up to 200,000 extracted characters. The database stores the extracted text and filename. To replace a file, delete the material and upload a new file.
+- Link `{"type":"url","title":"Terms","url":"https://example.org/notes.txt"}`. The backend accepts public HTTPS URLs up to 2048 characters without embedded credentials. Download runs in the background for up to 10 seconds. UTF-8 `text/plain` and `text/markdown` are supported with the same limits. Redirects are blocked.
 
-На встречу можно добавить до 50 материалов. `status` описывает получение текста и принимает `processing`, `ready` или `failed`. `index_status` описывает индексацию и принимает `pending`, `processing`, `ready` или `failed`. При ошибке извлечения смотрите `error`, при ошибке индексации — `index_error`. Для материалов с `status: "failed"` индексация не запускается. Список исключает `content`. Без ключа OpenRouter новые материалы ждут индексации в `pending`.
+A meeting can have up to 50 materials. `status` describes text extraction and is `processing`, `ready`, or `failed`. `index_status` describes indexing and is `pending`, `processing`, `ready`, or `failed`. See `error` for extraction failures and `index_error` for indexing failures. Indexing does not start for materials with `status: "failed"`. The list omits `content`. Without an OpenRouter key, new materials remain `pending` for indexing.
 
-Шпаргалка сохраняет использованные в ней фрагменты как снимок. После правки или удаления материала перезапустите подготовку, чтобы заменить этот снимок; удаление встречи удаляет его автоматически.
+The briefing retains a snapshot of the fragments it used. After editing or deleting a material, rerun preparation to replace this snapshot. Deleting the meeting removes it automatically.
 
-Поиск использует косинусное сходство только по индексированным материалам владельца и текущей встречи. Текущий предел составляет пять фрагментов с оценкой не ниже 0,25. Тексты материалов отправляются в OpenRouter для embeddings, а выбранные фрагменты отправляются в OpenRouter при подготовке шпаргалки.
+Search uses cosine similarity over indexed materials owned by the user and associated with the current meeting. The current limit is five fragments with a score of at least 0.25. Material text is sent to OpenRouter for embeddings, and selected fragments are sent to OpenRouter during briefing generation.
 
-## Завершение встречи и отчёт
+## Ending a meeting and generating its report
 
-Маршруты требуют токен владельца `usr_`. Чужая встреча возвращает 404.
+These endpoints require the owner's `usr_` token. A meeting owned by another user returns 404.
 
-| Маршрут | Назначение и ответ |
+| Route | Purpose and response |
 | --- | --- |
-| `POST /api/meetings/:meetingId/end` | Завершает встречу и ставит отчёт в очередь. Ответ 202. Повтор возвращает тот же `report_id`. |
-| `GET /api/meetings/:meetingId/report` | Возвращает состояние и, когда отчёт готов, его содержимое в поле `report`. |
-| `POST /api/meetings/:meetingId/report/retry` | Перезапускает отчёт с ошибкой. Ответ 202 с новым `report_id`. Повтор активной попытки сохраняет её ID. |
-| `PATCH /api/meetings/:meetingId/report` | Сохраняет правки готового отчёта и при `confirm: true` подтверждает итог. Ответ 200 с текущим отчётом. |
-| `POST /api/meetings/:meetingId/follow-up-draft` | Возвращает 200 с новым текстом `follow_up_draft` по текущему отчёту. Чтобы сохранить черновик, передайте его в PATCH. |
+| `POST /api/meetings/:meetingId/end` | End the meeting and queue its report. Returns 202. Repeating the request returns the same `report_id`. |
+| `GET /api/meetings/:meetingId/report` | Return status and, once ready, the report contents in `report`. |
+| `POST /api/meetings/:meetingId/report/retry` | Restart a failed report. Returns 202 with a new `report_id`. Repeating an active attempt keeps its ID. |
+| `PATCH /api/meetings/:meetingId/report` | Save edits to a completed report and confirm it when `confirm: true`. Returns 200 with the current report. |
+| `POST /api/meetings/:meetingId/follow-up-draft` | Return 200 with new `follow_up_draft` text based on the current report. Include it in PATCH to save the draft. |
 
-Ответ содержит `meeting_id`, `meeting_status`, `report_id` и `report_status`. До запуска `report_status` равен `not_started`, а `report_id` равен `null`. При завершении статус встречи меняется с `draft` на `ending`. Новые пакеты, создание live-сессии и изменение встречи отклоняются. Принятые пакеты завершаются, незафиксированные фреймы удаляются. После закрытия live-сессий встреча становится `ended` и отчёт генерируется в фоне. Рекомендуемый интервал опроса — 2 секунды.
+The response includes `meeting_id`, `meeting_status`, `report_id`, and `report_status`. Before generation begins, `report_status` is `not_started` and `report_id` is `null`. When ending, the meeting moves from `draft` to `ending`. The server rejects new packets, live session creation, and meeting edits. It finishes accepted packets and removes uncommitted frames. Once the live sessions are closed, the meeting becomes `ended` and the report is generated in the background. The recommended polling interval is two seconds.
 
-В `report_status` приходят `processing`, `ready` или `failed`. При `failed` поле `error` содержит сообщение для пользователя. Прерванная обработка доступна для повтора через 90 секунд после взятия задачи в работу.
+`report_status` can be `processing`, `ready`, or `failed`. A `failed` response includes a user-facing `error` message. Interrupted processing can be retried 90 seconds after the job was claimed.
 
-В готовом `report` есть `summary`, `commitments`, `disputed_points`, `goal_statuses` и `follow_up_draft`. Ссылки на реплики идут в `event_ids`, а цитаты берутся из исходного транскрипта. `sources` содержит процитированные материалы. `important_moments` и `manual_goal_updates` формируются по действиям пользователя. В `goal_statuses` оценка модели идёт в `status`, ручной статус в `manual_status`. Оценка модели не меняет состояние целей. `transcript_truncated` показывает, что для модели использовалось ограниченное окно. Черновик follow-up остаётся текстом. Если записанных реплик нет, сервер сохраняет пустой отчёт с пояснением без вызова модели.
+A completed `report` includes `summary`, `commitments`, `disputed_points`, `goal_statuses`, and `follow_up_draft`. `event_ids` reference turns, and quotes come from the original transcript. `sources` contains cited materials. `important_moments` and `manual_goal_updates` come from user actions. Each `goal_statuses` item holds the model's assessment in `status` and the manual status in `manual_status`. The model's assessment does not change goal state. `transcript_truncated` indicates the model saw a limited window. The follow-up draft is plain text. When no turns are recorded, the server saves an empty report with an explanation without calling the model.
 
-PATCH принимает `summary`, `commitments`, `disputed_points`, `goal_statuses`, `follow_up_draft`, `counterparty_behavior_observations` и `confirm`. Можно передать только изменяемые поля. Массивы договорённостей и спорных пунктов заменяются целиком. Договорённость принимает `who`, `what`, `due_date` и необязательный `event_ids`. Для неизвестных ответственного и даты используйте `null`; дата передаётся как `YYYY-MM-DD`. Спорный пункт принимает `text`, необязательные `event_ids` и `source_ids`. В пользовательских записях ссылки необязательны; если они переданы, допускаются только ID из текущего отчёта. Цитаты и объекты источников формирует backend. Для цели передайте `{"goal_id":"<uuid>","status":"achieved"}` с одним из ручных статусов `open`, `in_progress` или `achieved`. Эти правки меняют `manual_status`, сохраняя оценку модели отдельно.
+PATCH accepts `summary`, `commitments`, `disputed_points`, `goal_statuses`, `follow_up_draft`, `counterparty_behavior_observations`, and `confirm`. Send only the fields to change. Commitment and disputed point arrays are replaced in full. A commitment accepts `who`, `what`, `due_date`, and optional `event_ids`. Use `null` for an unknown owner or date, and format dates as `YYYY-MM-DD`. A disputed point accepts `text` and optional `event_ids` and `source_ids`. References in user-authored entries are optional. If supplied, they must come from the current report. The backend builds quotes and source objects. For a goal, send `{"goal_id":"<uuid>","status":"achieved"}` with the manual status `open`, `in_progress`, or `achieved`. These edits change `manual_status` and retain the model assessment separately.
 
-При сохранённой редакции `report` содержит исправленную версию, а `model_report` — первоначальный результат. `confirmed_at` появляется после `confirm: true`; правки без нового подтверждения сбрасывают его. При подтверждении backend переносит ручные статусы целей в карточку встречи. Запрос `{"confirm":true}` без правок подтверждает последнюю сохранённую редакцию. Повтор возвращает исходное время подтверждения. Follow-up можно сохранить или обновить отдельно. Отправка письма остаётся за пользователем.
+After saving a revision, `report` contains the edited version and `model_report` contains the original result. `confirmed_at` appears after `confirm: true` and is cleared by edits without renewed confirmation. On confirmation, the backend copies manual goal statuses into the meeting card. A request with `{"confirm":true}` and no edits confirms the most recently saved revision. Repeating confirmation returns the original confirmation timestamp. Follow-up text can be saved or updated separately. Sending the email remains up to the user.
 
-### Наблюдение в карточке собеседника
+### Counterparty observation in the contact profile
 
-В новых отчётах `report.participant_observations` содержит по одному предложению для каждого участника с подходящими репликами. Если подходящих реплик нет, сервер вернёт пустой массив. Поля предложения — `person_id`, `person_name`, исходный текст модели `text`, признак `stale` и массив `evidence`. Каждая ссылка содержит `event_id` исходного события `transcript.final`, `segment_index` и выдержку `transcript` до 500 знаков из этого сегмента. Сервер устанавливает участника по составу встречи и всем указанным сегментам.
+In new reports, `report.participant_observations` contains one suggestion for each participant with suitable turns. If there are no suitable turns, the server returns an empty array. Each suggestion has `person_id`, `person_name`, original model `text`, a `stale` flag, and an `evidence` array. Each reference includes the source `transcript.final` event's `event_id`, `segment_index`, and a `transcript` excerpt of up to 500 characters from the segment. The server identifies the participant from the meeting roster and all cited segments.
 
-Чтобы добавить выбранное наблюдение к заметкам участника, отправьте отдельный `PATCH /api/meetings/:id/report` с отредактированным текстом до 2000 знаков.
+To add a selected observation to the participant's notes, send a separate `PATCH /api/meetings/:id/report` with edited text up to 2000 characters.
 
 ```json
-{"save_participant_observation":{"person_id":"<uuid>","text":"При обсуждении графика попросил письменно указать даты поставок."}}
+{"save_participant_observation":{"person_id":"<uuid>","text":"Asked for delivery dates in writing when discussing the schedule."}}
 ```
 
-Ответ содержит сохранённый текст в `saved_behavior_notes`; черновик модели остаётся в `participant_observations`. Сохранение одного наблюдения независимо от подтверждения отчёта и остальных наблюдений. Обычное подтверждение отчёта не добавляет заметки. После исправления говорящего обновите отчёт. Если авторство цитаты изменилось, предложение получает `stale: true`; попытка сохранить его возвращает 409. При 409 обновите отчёт и проверьте также уже сохранённые заметки. При одинаковом повторном запросе сервер возвращает текущий отчёт и сохраняет одну копию.
+The response includes the saved text in `saved_behavior_notes`, while the model draft remains in `participant_observations`. Saving an observation is independent of confirming the report or saving other observations. Ordinary report confirmation does not add notes. After relabeling a speaker, refresh the report. If the quote's speaker has changed, the suggestion receives `stale: true` and saving it returns 409. On 409, refresh the report and also check any previously saved notes. Repeating an identical request returns the current report and saves only one copy.
 
-Для старых отчётов, в которых отсутствует `participant_observations`, сохраняется прежний формат. Чтобы подтвердить наблюдение и добавить его к заметкам человека, передайте в `PATCH /api/meetings/:id/report` поля `confirm: true` и `append_behavior_notes_to_person: true`. Для встречи с одним собеседником сервер определяет карточку по составу встречи. Для групповой встречи передайте также UUID участника в `behavior_person_id` и текст наблюдения о нём в `counterparty_behavior_observations` (до 2000 знаков).
+Older reports without `participant_observations` keep the previous format. To confirm an observation and add it to a person's notes, pass `confirm: true` and `append_behavior_notes_to_person: true` in `PATCH /api/meetings/:id/report`. For a meeting with one counterparty, the server determines the contact profile from the roster. For a group meeting, also supply the participant UUID in `behavior_person_id` and the observation in `counterparty_behavior_observations`, up to 2000 characters.
 
-Пример подтверждения для встречи с одним собеседником
+Confirmation example for a meeting with one counterparty.
 
 ```json
-{"confirm":true,"append_behavior_notes_to_person":true,"counterparty_behavior_observations":"Просит заранее присылать повестку в письменном виде."}
+{"confirm":true,"append_behavior_notes_to_person":true,"counterparty_behavior_observations":"Asks to receive the agenda in writing ahead of time."}
 ```
 
-В ответе `saved_behavior_notes` содержит подтверждённые записи с полями `person_id` и `text`. Для нескольких участников одной встречи передайте отдельно наблюдение о каждом. Повтор с тем же текстом и получателем сохраняет одну копию. Если по этому отчёту для того же участника уже сохранён другой текст, сервер вернёт 409. Позже заметки можно поправить в карточке человека. Также сервер вернёт 409, если добавление превысит лимит карточки в 10 000 знаков.
+In the response, `saved_behavior_notes` contains confirmed entries with `person_id` and `text`. For multiple participants in one meeting, submit each participant's observation separately. Repeating with the same text and recipient saves one copy. If different text from this report has already been saved for the same participant, the server returns 409. Notes can be edited later on the contact profile. The server also returns 409 if the addition exceeds the profile's 10,000-character limit.
 
-Подготовка и Live используют недавнюю часть заметок текущих разрешённых участников, до 2000 знаков на человека и до 4000 знаков суммарно. Это работает и без векторного индекса. В запросе к модели у каждой заметки есть имя и ID её владельца.
+Preparation and Live use recent notes from the currently authorized participants, up to 2000 characters per person and 4000 characters total. This also works without a vector index. Each note sent to the model includes its subject's name and ID.
 
-## Удаление и передача данных
+## Data deletion and transfer
 
-`DELETE /api/me` с `usr_` удаляет аккаунт и его данные в одной транзакции PostgreSQL, ответ 204. Для следующего запроса потребуется вход. Удаляются сессии, способы входа, очки, встречи, коллеги, материалы, индексы, отчёты, история live, сохранённые OAuth-учётные данные и связки MCP. Старое хранилище MTProto — отдельный контур со своей авторизацией и удалением сессии. Удаление интеграции в ассистенте очищает её локальные данные. Отзыв выданных провайдером прав доступен в аккаунте провайдера.
+`DELETE /api/me` with a `usr_` token removes the account and its data in one PostgreSQL transaction and returns 204. The next request requires sign-in. Sessions, sign-in methods, paired glasses, meetings, contacts, materials, indexes, reports, live history, stored OAuth credentials, and MCP associations are removed. The legacy MTProto store is separate, with its own authorization and session removal. Removing an integration in the assistant clears its local data. Revoke provider-issued permissions in the provider's account.
 
-`DELETE /api/meetings/:id` очищает ленту и отчёт встречи, материалы, извлечённый текст, индексы, привязки источников и договорённости из её отчёта. Активную live-сессию нужно сначала завершить. `DELETE /api/people/:id` удаляет карточку, её заметки, договорённости и векторы истории, отвязывает встречи от карточки. Сами встречи и отчёты остаются у владельца и удаляются через API встречи. Ранее сгенерированные отчёты или подсказки могут содержать выводы на основе использованного контекста. Загрузки материалов обрабатываются в памяти, в PostgreSQL сохраняются метаданные, извлечённый текст и фрагменты.
+`DELETE /api/meetings/:id` removes the meeting feed and report, materials, extracted text, indexes, source associations, and commitments from its report. End any active live session first. `DELETE /api/people/:id` deletes the contact profile, its notes, commitments, and history vectors, and unlinks meetings from the profile. The meetings and reports remain with the owner and can be removed through the meeting API. Previously generated reports or hints may contain findings based on the context used. Material uploads are processed in memory. PostgreSQL retains metadata, extracted text, and fragments.
 
-| Вызов | Данные внешнему сервису |
+| Call | Data sent to external services |
 | --- | --- |
-| Live STT | Собранный WAV одной реплики в OpenRouter STT. |
-| Live подсказка | Текст поискового запроса по реплике, при необходимости с предыдущей репликой или темой встречи, передаётся выбранным MCP-источникам. OpenRouter получает транскрипт, ограниченную историю, цели и до трёх выдержек каждого вида из материалов, истории человека и MCP. |
-| Подготовка | Краткий запрос по теме и целям в выбранные MCP-источники с явно разрешёнными инструментами чтения. Извлечённые выдержки, контекст и цели в OpenRouter. |
-| Индексация и поиск | Фрагменты материалов, подтверждённых отчётов и открытых договорённостей, а также текст поискового запроса в OpenRouter Embeddings. |
-| Отчёт | Цели, до 80 отобранных реплик, пользовательские отметки и выдержки источников шпаргалки в OpenRouter. |
-| Google Calendar | Фильтры периода и OAuth-токен для чтения календаря в Google. |
+| Live STT | An assembled WAV file for one utterance goes to OpenRouter STT. |
+| Live hint | The query derived from the current turn goes to selected MCP sources, with the previous turn or meeting topic if needed. OpenRouter receives the transcript, limited history, goals, and up to three excerpts of each kind from materials, contact history, and MCP. |
+| Preparation | A short query based on the topic and goals goes to selected MCP sources with explicitly allowed read-only tools. Retrieved excerpts, context, and goals go to OpenRouter. |
+| Indexing and search | Fragments of materials, confirmed reports, and open commitments, as well as the query text, go to OpenRouter Embeddings. |
+| Report | Goals, up to 80 selected turns, user bookmarks, and briefing source excerpts go to OpenRouter. |
+| Google Calendar | Date range filters and an OAuth token for reading the calendar go to Google. |
 
-Ограничения транспорта и очереди описаны в [пакетном WS-контракте](assistant-packets-api.md). Для HTTP максимальный размер JSON 384 КиБ, загрузки multipart используют лимиты материалов. Команды запуска, настройки логов и процедуры проверки описаны в [инструкции по эксплуатации](backend-operations.md).
+The [WebSocket packet protocol](assistant-packets-api.md) covers transport and queue limits. HTTP JSON is limited to 384 KiB. Multipart uploads follow material limits. The [operations guide](backend-operations.md) covers startup commands, logging configuration, and verification.
 
-## Проверка без фронтенда
+## Verification without the frontend
 
-Для локальной проверки запустите PostgreSQL, примените миграции и соберите backend. В `.env` укажите `DATABASE_URL` с локальным PostgreSQL, `OPENROUTER_API_KEY` и `AUDIO_BACKEND=openrouter`.
+For a local check, start PostgreSQL, apply migrations, and build the backend. Set `DATABASE_URL` to local PostgreSQL in `.env`, and set `OPENROUTER_API_KEY` and `AUDIO_BACKEND=openrouter`.
 
 ```bash
 docker compose up -d --build postgres
@@ -580,30 +580,30 @@ npm run build
 npm start
 ```
 
-В другом терминале запустите сценарий с временным аккаунтом.
+In another terminal, run the scenario with a temporary account.
 
 ```bash
 npm run smoke:meeting -- --local --prepare --next-hint --mark-progress --check-commitments
 ```
 
-CLI проверит создание встречи, briefing, подключение к WebSocket, ответ на текст и ручной запрос подсказки. С `--mark-progress` CLI отправит отметку реплики, обновит цель и проверит replay и защиту от дублей при переподключении. С `--report` CLI дождётся готового отчёта. `--confirm-report` дополнительно проверит подтверждение. Флаг `--check-commitments` создаст тестового собеседника, проверит перенос и повторное подтверждение договорённости, затем изменит её срок, ответственного и статус. События выводятся строками JSON. Формат поля `hint.text` предназначен для вывода как обычный текст. Сценарий удаляет временные тестовые записи после завершения. Режим `--local` требует, чтобы backend и PostgreSQL были доступны через loopback и использовали одну локальную БД.
+The CLI checks meeting creation, briefing, WebSocket connection, text response, and manual hint requests. With `--mark-progress`, it bookmarks a turn, updates a goal, and checks replay and duplicate prevention after reconnecting. With `--report`, it waits for a completed report. `--confirm-report` also checks confirmation. `--check-commitments` creates a test contact, checks that a commitment is transferred and that repeated confirmation is safe, then changes its due date, owner, and status. Events are printed as JSON lines. Display `hint.text` as plain text. The scenario removes temporary test records when it completes. `--local` requires the backend and PostgreSQL to be reachable through loopback and to use the same local database.
 
-Для проверки STT подайте запись в raw PCM16 LE mono.
+To check STT, pass a recording in raw mono PCM16 LE format.
 
 ```bash
 ffmpeg -i speech.wav -f s16le -ac 1 -ar 16000 speech.pcm
 npm run smoke:meeting -- --local --pcm speech.pcm --sample-rate 16000 --next-hint
 ```
 
-Для проверки только ручных подсказок добавьте `--hint-frequency on_demand`. Ожидайте `transcript.final` и `response.hint_status: "on_demand"` для аудио, а затем ручную подсказку по `next_hint`, если модель нашла её. Для проверки через существующий аккаунт задайте `APP_ACCESS_TOKEN` и запустите CLI без `--local`. `BACKEND_URL` по умолчанию равен `http://localhost:8000`; для удалённого backend используйте HTTPS. Полный список параметров показывает `npm run smoke:meeting -- --help`.
+To check manual hints only, add `--hint-frequency on_demand`. Expect `transcript.final` and `response.hint_status: "on_demand"` for audio, then a manual hint from `next_hint` if the model finds one. To use an existing account, set `APP_ACCESS_TOKEN` and run the CLI without `--local`. `BACKEND_URL` defaults to `http://localhost:8000`. Use HTTPS for a remote backend. See the full option list with `npm run smoke:meeting -- --help`.
 
-## Хранение и запуск
+## Storage and startup
 
-`npm run dev:local` запускает локальный Whisper и NestJS для опционального режима `AUDIO_BACKEND=whisper`. Основной режим `AUDIO_BACKEND=openrouter` использует `OPENROUTER_STT_MODEL` для STT, затем `OPENROUTER_MODEL` для ответа; Whisper-контейнер ему не нужен. Все данные приложения, включая зашифрованные MTProto-сессии, хранятся в PostgreSQL. Prisma schema и версии миграций находятся в `prisma/`; Docker применяет `prisma migrate deploy` перед запуском NestJS. Для локального NestJS задайте `DATABASE_URL` в `.env` и поднимите PostgreSQL через `docker compose up -d postgres`.
+`npm run dev:local` starts local Whisper and NestJS for optional `AUDIO_BACKEND=whisper` mode. The primary `AUDIO_BACKEND=openrouter` mode uses `OPENROUTER_STT_MODEL` for STT and `OPENROUTER_MODEL` for responses. That mode does not require the Whisper container. PostgreSQL stores application data, including encrypted MTProto sessions. The Prisma schema and migrations are in `prisma/`. Docker applies `prisma migrate deploy` before starting NestJS. For local NestJS, set `DATABASE_URL` in `.env` and start PostgreSQL with `docker compose up -d postgres`.
 
 
-Для новой миграции PostgreSQL должен поддерживать расширение `vector`. В Docker сначала выполните `docker compose build postgres`, затем `docker compose up -d postgres`. Образ сохраняет базу PostgreSQL 17 Alpine и добавляет pgvector. Для внешней БД установите расширение и убедитесь, что роль миграции может выполнить `CREATE EXTENSION vector`.
+The new migration requires the PostgreSQL `vector` extension. For Docker, first run `docker compose build postgres`, then `docker compose up -d postgres`. The image uses PostgreSQL 17 Alpine and adds pgvector. For an external database, install the extension and make sure the migration role can run `CREATE EXTENSION vector`.
 
-Индексация использует `OPENROUTER_EMBEDDING_MODEL` и `OPENROUTER_EMBEDDING_DIMENSIONS`, по умолчанию `openai/text-embedding-3-large` и 1536. После смены модели или размерности переиндексируйте материалы через `POST .../reindex`. Поиск исключает векторы с несовместимой конфигурацией.
+Indexing uses `OPENROUTER_EMBEDDING_MODEL` and `OPENROUTER_EMBEDDING_DIMENSIONS`, which default to `openai/text-embedding-3-large` and 1536. After changing the model or dimensions, reindex materials with `POST .../reindex`. Search excludes vectors with incompatible settings.
 
-При переходе с предыдущего PGlite-хранилища остановите backend, поднимите только PostgreSQL (`docker compose up -d postgres`), примените миграции (`docker compose run --rm app npx prisma migrate deploy`) и запустите перенос (`docker compose run --rm app npm run db:import-pglite`). Скрипт переносит данные из `.data/application-db` и `.data/telegram-db` в PostgreSQL одной транзакцией. Старый volume `telegram-data` оставлен подключённым к контейнеру для этого шага. Проверьте выведенные количества строк и вход в приложение/MTProto, прежде чем удалять старые файлы. Для расшифровки MTProto-сессий сохраните прежний `TELEGRAM_SESSION_ENCRYPTION_KEY`.
+To migrate from PGlite, stop the backend and start only PostgreSQL (`docker compose up -d postgres`). Apply migrations (`docker compose run --rm app npx prisma migrate deploy`) and run the import (`docker compose run --rm app npm run db:import-pglite`). The script moves data from `.data/application-db` and `.data/telegram-db` to PostgreSQL in one transaction. The old `telegram-data` volume remains attached for this step. Verify the reported row counts, app sign-in, and MTProto sign-in before deleting the old files. Keep the original `TELEGRAM_SESSION_ENCRYPTION_KEY` for decrypting MTProto sessions.

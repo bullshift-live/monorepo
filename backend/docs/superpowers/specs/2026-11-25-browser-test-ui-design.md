@@ -181,9 +181,9 @@ Enable testing the full voice backend flow (meetings, live sessions, reports) th
 │ [Token: paste here] [Logged in: Name] [Logout]      │ ← Auth Panel
 ├─────────────────────┬────────────────────────────────┤
 │ 📅 Meetings         │ Selected: "Negotiation"       │
-│ ☐ Переговоры (14:00)│ Type: negotiation             │
-│ ☑ Звонок (15:00)    │ Goals:                        │
-│ [+ New] [🗑 Delete] │ • Уточнить сроки              │
+│ ☐ Negotiation 14:00 │ Type: negotiation              │
+│ ☑ Call (15:00)      │ Goals:                         │
+│ [+ New] [🗑 Delete]  │ • Clarify deadlines            │
 │                     │ [Edit] [Save]                │
 ├─────────────────────┤                              │
 │ Briefing Status:    │ Live Session:                 │
@@ -191,9 +191,9 @@ Enable testing the full voice backend flow (meetings, live sessions, reports) th
 │ [Prepare]          │ Mic: [indicator]              │
 │ [View]             │                              │
 │                     │ Transcript Log:              │
-│ Report Status:      │ >> User: Привет              │
-│ ☐ Not started      │ << Hint: Уточнить...        │
-│ [End Meeting]      │ >> Other: Слушаю            │
+│ Report Status:      │ >> User: Hello                 │
+│ ☐ Not started       │ << Hint: Clarify...            │
+│ [End Meeting]       │ >> Other: I'm listening        │
 │ [View]             │                              │
 │ [Follow-up Draft]  │ Calibration:                 │
 │                     │ [Owner voice] [Other voice]  │

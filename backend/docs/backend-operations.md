@@ -1,32 +1,32 @@
-# Запуск и эксплуатация бэкенда
+# Backend setup and operations
 
-Маршруты и форматы событий описаны в [контракте кабинета и очков](backend-foundation-api.md) и [пакетном контракте](assistant-packets-api.md).
+The [workspace and glasses API contract](backend-foundation-api.md) and the [packet contract](assistant-packets-api.md) describe the routes and event formats.
 
-## Тестовый стенд
+## Staging environment
 
-- Доступность HTTP API проверьте командой `curl --fail https://129.101.127.159/api/health`. Для проверки встречи с авторизацией и WebSocket используйте приведённый ниже smoke-сценарий.
-- API отвечает по `https://129.101.127.159`, live использует `wss://129.101.127.159`. Для API встреч нужен отдельный bearer-токен тестового аккаунта. Получить его можно по SSH из `/opt/voice-backups/staging-app-token`. Токен действует семь дней.
-- Callback GBrain для этого стенда — `https://129.101.127.159/api/integrations/mcp/oauth/callback`. В настройках OAuth-сервера зарегистрируйте точный callback, затем подключите источник через API.
-- Для Telegram-входа создайте бота через @BotFather и задайте `TELEGRAM_BOT_TOKEN` в серверном `.env`. Укажите в BotFather HTTPS URL отдельно развёрнутого клиента Mini App.
-- Для Google-входа привяжите домен к ВМ, зарегистрируйте тип клиента «Веб-приложение» и точный HTTPS callback `/api/auth/google/callback`. Google Calendar API включается в том же Google Cloud проекте. [Правила redirect URI Google](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
+- Check the HTTP API with `curl --fail https://129.101.127.159/api/health`. Use the smoke test below to check a meeting with authentication and WebSocket access.
+- The API is at `https://129.101.127.159`, and live connections use `wss://129.101.127.159`. The meeting API requires a separate bearer token for a test account. Retrieve it over SSH from `/opt/voice-backups/staging-app-token`. The token lasts seven days.
+- The GBrain callback for this environment is `https://129.101.127.159/api/integrations/mcp/oauth/callback`. Register the exact callback with the OAuth server, then connect the source through the API.
+- For Telegram sign-in, create a bot through @BotFather and set `TELEGRAM_BOT_TOKEN` in the server's `.env`. Set the HTTPS URL of the separately deployed Mini App client in BotFather.
+- For Google sign-in, point a domain at the VM, register a Web application client, and configure the exact HTTPS callback `/api/auth/google/callback`. Enable the Google Calendar API in the same Google Cloud project. [Google redirect URI rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
 
 ```bash
 APP_ACCESS_TOKEN="$(ssh root@129.101.127.159 'cat /opt/voice-backups/staging-app-token')" \
   BACKEND_URL=https://129.101.127.159 npm run smoke:meeting -- --prepare --mark-progress --report
 ```
 
-Активный Compose-проект на ВМ называется `voice-release` и запускается из `/opt/voice-release-current`. Nginx обслуживает HTTPS/WSS и ограничивает диагностический голосовой API. Nginx и Certbot обновляют сертификат для IP через systemd-таймер. Доступ приложения и PostgreSQL с хоста ограничен loopback. Старая PGlite отключена, её том и архив сохранены.
+The active Compose project on the VM is `voice-release` and runs from `/opt/voice-release-current`. Nginx serves HTTPS and WSS and restricts access to the voice diagnostics API. Nginx and Certbot renew the IP certificate through a systemd timer. Host access to the application and PostgreSQL is limited to loopback. The old PGlite instance is shut down. Its volume and backup are retained.
 
-## Чистый локальный запуск
+## Clean local setup
 
-Понадобятся Node.js 20+, Docker Engine и Compose v2. Используйте отдельную рабочую копию без данных стенда. Проект Compose `assistant-clean` создаст свой volume PostgreSQL при первом запуске.
+Install Node.js 20+, Docker Engine, and Compose v2. Use a separate checkout without staging data. The `assistant-clean` Compose project creates its own PostgreSQL volume on the first run.
 
 ```bash
 test -f .env || cp .env.example .env
 npm ci
 ```
 
-В `.env` задайте `AUDIO_BACKEND=openrouter`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` и согласованный `DATABASE_URL`. Для NestJS на хосте адрес базы по умолчанию имеет вид `postgresql://assistant:<password>@127.0.0.1:5433/assistant?schema=public`. Символы пароля, имеющие специальное значение в URL, кодируйте в URL. Если порт 5433 занят, измените `POSTGRES_PORT` и `DATABASE_URL` в этой рабочей копии. Задайте `OPENROUTER_API_KEY` и доступные модели `OPENROUTER_STT_MODEL` и `OPENROUTER_MODEL` для проверки речи и подсказок. Для проверки RAG понадобятся `OPENROUTER_EMBEDDING_MODEL` и `OPENROUTER_EMBEDDING_DIMENSIONS`.
+In `.env`, set `AUDIO_BACKEND=openrouter`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and a matching `DATABASE_URL`. For NestJS running on the host, the default database address is `postgresql://assistant:<password>@127.0.0.1:5433/assistant?schema=public`. URL-encode any reserved characters in the password. If port 5433 is occupied, change `POSTGRES_PORT` and `DATABASE_URL` in this checkout. Set `OPENROUTER_API_KEY` and choose available models for `OPENROUTER_STT_MODEL` and `OPENROUTER_MODEL` to test speech and hints. To test RAG, set `OPENROUTER_EMBEDDING_MODEL` and `OPENROUTER_EMBEDDING_DIMENSIONS`.
 
 ```bash
 docker compose -p assistant-clean up -d --build --wait postgres
@@ -35,38 +35,38 @@ npm run build
 npm start
 ```
 
-В другом терминале проверьте, что `GET /api/health` отвечает `200`, а защищённый `GET /api/meetings` без токена отвечает `401`.
+In another terminal, check that `GET /api/health` returns `200` and the protected `GET /api/meetings` returns `401` without a token.
 
 ```bash
 curl --fail --silent --show-error http://localhost:8000/api/health
 curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' http://localhost:8000/api/meetings
 ```
 
-Для проверки идемпотентности на этой отдельной базе повторите `npm run db:migrate`. Ожидается успешное завершение без миграций для применения. Для обычной разработки из основной рабочей копии используйте `npm run dev:local`. Скрипт поднимает PostgreSQL, применяет миграции и запускает NestJS в watch-режиме.
+To verify idempotency, run `npm run db:migrate` again against this separate database. It should succeed with no migrations to apply. For normal development from the primary checkout, use `npm run dev:local`. The script starts PostgreSQL, applies migrations, and runs NestJS in watch mode.
 
-### Репетиция перехода со старого стенда
+### Rehearse migration from the old staging environment
 
-- Если стенд уже использует PostgreSQL, восстановите его архив в отдельный проект Compose по инструкции ниже. Примените миграции кандидатной версии командой `npm run db:migrate` с локальным адресом восстановленной базы. Проверьте `npx prisma migrate status`, запустите кандидатную версию и сверьте доступ к синтетической встрече, сессии и материалам.
-- Если исходный стенд ещё использует PGlite, остановите его на время согласованного снятия копии каталогов `.data/application-db` и `.data/telegram-db`. На отдельной пустой PostgreSQL примените Prisma-миграции, затем выполните `APP_DB_PATH=/path/to/copied/application-db TELEGRAM_SESSION_DB_PATH=/path/to/copied/telegram-db npm run db:import-pglite` из рабочей копии Node.js с локальным `DATABASE_URL`. Сверьте количества из результата импорта с исходной копией. Команда импорта рассчитана на пустую целевую базу. Проверка расшифровки старых MTProto-сессий требует исходный `TELEGRAM_SESSION_ENCRYPTION_KEY`.
+- If staging already uses PostgreSQL, restore its backup to a separate Compose project following the instructions below. Apply the candidate release's migrations with `npm run db:migrate` and point it at the local restored database. Check `npx prisma migrate status`, start the candidate release, and verify access to a synthetic meeting, session, and materials.
+- If staging still uses PGlite, stop it during the scheduled copy of `.data/application-db` and `.data/telegram-db`. Apply the Prisma migrations to an empty, separate PostgreSQL database. Then run `APP_DB_PATH=/path/to/copied/application-db TELEGRAM_SESSION_DB_PATH=/path/to/copied/telegram-db npm run db:import-pglite` from a Node.js checkout with a local `DATABASE_URL`. Compare the counts from the import with the source copy. The import requires an empty target database. Verifying decryption of existing MTProto sessions requires the original `TELEGRAM_SESSION_ENCRYPTION_KEY`.
 
-## Конфигурация ВМ
+## VM configuration
 
-На ВМ с текущим Compose задайте `PORT=8000`, `HOST=0.0.0.0` и `NODE_ENV=production`. Приложение слушает порт 8000 в контейнере, Compose публикует его на `127.0.0.1:8000` ВМ. PostgreSQL публикуется только на loopback. Входящий внешний трафик приложения приходит через TLS-прокси на порту 443.
+On the VM using the current Compose setup, set `PORT=8000`, `HOST=0.0.0.0`, and `NODE_ENV=production`. The application listens on port 8000 in the container and Compose publishes it on the VM at `127.0.0.1:8000`. PostgreSQL is published only on loopback. External application traffic arrives through a TLS proxy on port 443.
 
-| Назначение | Настройки |
+| Purpose | Settings |
 | --- | --- |
-| PostgreSQL | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL_DOCKER`. В Compose URL использует `postgres:5432`. `DATABASE_URL` нужен для запуска с хоста. При внешнем PostgreSQL роль миграций должна иметь доступ к расширению `vector`. |
-| STT и генерация | `AUDIO_BACKEND=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_STT_MODEL`, `OPENROUTER_MODEL`. Для индексации и поиска задайте `OPENROUTER_EMBEDDING_MODEL` и `OPENROUTER_EMBEDDING_DIMENSIONS`. |
-| Telegram | `TELEGRAM_BOT_TOKEN` для входа из Mini App. Если используется MTProto, дополнительно `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` и `TELEGRAM_SESSION_ENCRYPTION_KEY`. |
-| Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://assistant.example.com/api/auth/google/callback`. Для Calendar также `GOOGLE_TOKEN_ENCRYPTION_KEY`. |
-| GBrain MCP | `MCP_TOKEN_ENCRYPTION_KEY`, `MCP_OAUTH_REDIRECT_URI=https://assistant.example.com/api/integrations/mcp/oauth/callback`. Зарегистрируйте точный HTTPS callback у OAuth-провайдера и укажите read-only scope при подключении. |
-| Кабинет и транспорт | `CORS_ORIGINS` с точными HTTPS origin кабинета через запятую. Для OAuth cookie с `SameSite=Lax` размещайте веб-клиент и API на одном сайте или проксируйте `/api` через origin клиента, включая callback. `UPSTREAM_TIMEOUT_MS` задаёт таймаут запроса к провайдеру, `MAX_AUDIO_MB` ограничивает размер аудио в устаревшем voice API. |
+| PostgreSQL | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL_DOCKER`. The Compose URL uses `postgres:5432`. Use `DATABASE_URL` when running on the host. With an external PostgreSQL instance, the migration role must have access to the `vector` extension. |
+| STT and generation | `AUDIO_BACKEND=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_STT_MODEL`, `OPENROUTER_MODEL`. For indexing and search, set `OPENROUTER_EMBEDDING_MODEL` and `OPENROUTER_EMBEDDING_DIMENSIONS`. |
+| Telegram | `TELEGRAM_BOT_TOKEN` for Mini App sign-in. For MTProto, also set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and `TELEGRAM_SESSION_ENCRYPTION_KEY`. |
+| Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI=https://assistant.example.com/api/auth/google/callback`. Calendar also requires `GOOGLE_TOKEN_ENCRYPTION_KEY`. |
+| GBrain MCP | `MCP_TOKEN_ENCRYPTION_KEY`, `MCP_OAUTH_REDIRECT_URI=https://assistant.example.com/api/integrations/mcp/oauth/callback`. Register the exact HTTPS callback with the OAuth provider and request read-only scope when connecting. |
+| Workspace and transport | Set `CORS_ORIGINS` to the exact HTTPS origins of the workspace, separated by commas. For OAuth cookies with `SameSite=Lax`, host the web client and API on the same site or proxy `/api` through the client origin, including the callback. `UPSTREAM_TIMEOUT_MS` sets the provider request timeout. `MAX_AUDIO_MB` limits audio size in the legacy voice API. |
 
-Замените `assistant.example.com` своим доменом. В Google Cloud и конфигурации GBrain указывайте тот же callback, что задан в `.env`. Каждый ключ шифрования создаётся отдельно через `openssl rand -base64 32` и сохраняется на весь срок использования зашифрованных записей. Держите `.env` вне Git с правами `0600`. Ключи шифрования для восстановления храните в защищённом хранилище отдельно от архива БД.
+Replace `assistant.example.com` with your domain. Use the same callback in Google Cloud and GBrain that you set in `.env`. Generate each encryption key separately with `openssl rand -base64 32` and keep it for as long as you use its encrypted records. Keep `.env` outside Git with mode `0600`. Store recovery encryption keys in secure storage separately from the database backup.
 
 ### Nginx
 
-Пример для существующего Nginx с валидным сертификатом. `map` размещается в контексте `http`. Этот виртуальный хост обслуживает HTTP API, OAuth callbacks и WebSocket, включая `/api/meetings/:meetingId/live` и `/api/assistant/live`.
+This example assumes an existing Nginx installation with a valid certificate. Place the `map` in the `http` context. This virtual host serves the HTTP API, OAuth callbacks, and WebSocket routes, including `/api/meetings/:meetingId/live` and `/api/assistant/live`.
 
 ```nginx
 map $http_upgrade $assistant_connection_upgrade {
@@ -96,13 +96,13 @@ server {
 }
 ```
 
-По умолчанию голосовая диагностика выключена. При явном включении (`VOICE_DIAGNOSTICS_ENABLED=true`) защитите диагностические маршруты `/api/voice` и `/api/voice/live` через Basic Auth и ограничение частоты или оставьте их доступными через локальный защищённый прокси. Основные HTTP/WS-маршруты встреч используют собственные токены.
+Voice diagnostics are disabled by default. If you enable them explicitly with `VOICE_DIAGNOSTICS_ENABLED=true`, protect `/api/voice` and `/api/voice/live` with Basic Auth and rate limiting, or expose them only through a secured local proxy. The main HTTP and WebSocket meeting routes use their own tokens.
 
-Здесь `client_max_body_size` рассчитан на `MAX_AUDIO_MB=25` и служебные данные multipart-запроса. При изменении лимита согласуйте настройки приложения и прокси. При настройке access log исключите тела, авторизационные заголовки и query string, где бывают коды OAuth. Проверьте конфигурацию `sudo nginx -t` и примените `sudo systemctl reload nginx`. Для удалённой проверки SDK использует HTTPS для REST и WSS для сессии. Используйте один процесс NestJS с постоянной БД, чтобы текущие очереди и ограничения работали в рамках поддерживаемой конфигурации. После нового соединения клиент восстанавливает сессию через сохранённые `session_id` и `after_event_id`.
+Here `client_max_body_size` accommodates `MAX_AUDIO_MB=25` plus multipart overhead. Keep the application and proxy limits aligned if you change them. If you enable access logging, exclude request bodies, authorization headers, and query strings that may contain OAuth codes. Check the configuration with `sudo nginx -t` and apply it with `sudo systemctl reload nginx`. For remote testing, the SDK uses HTTPS for REST and WSS for the session. Use a single NestJS process with a persistent database to stay within the supported configuration for the current queues and limits. After reconnecting, the client resumes the session with the stored `session_id` and `after_event_id`.
 
-### Выкладка релиза
+### Deploy a release
 
-Начинайте с проверенного коммита и архива перед выкладкой. Команды запускаются в каталоге релиза на ВМ с сохранённым Compose project name и существующим постоянным volume базы.
+Start from a verified commit and take a backup before deploying. Run the following commands in the release directory on the VM, using the existing Compose project name and persistent database volume.
 
 ```bash
 git rev-parse HEAD
@@ -116,9 +116,9 @@ docker compose up -d --wait app
 docker compose ps
 ```
 
-Снятие резерва перед миграцией выполняйте по инструкции ниже. При согласованном окне обслуживания остановите `app` перед снятием резерва, чтобы в архив попали все данные перед изменением схемы. Образ также выполняет `prisma migrate deploy` при запуске NestJS. При ошибке миграции остановите выкладку. При расследовании проверьте статус миграций, журнал NestJS и совместимость схемы с предыдущим образом перед его запуском. Восстановление данных из архива сначала отработайте на отдельной среде.
+Take the pre-migration backup using the instructions below. During the agreed maintenance window, stop `app` before taking the backup so it captures all data before the schema changes. The image also runs `prisma migrate deploy` when NestJS starts. Stop the deployment if a migration fails. Inspect migration status, the NestJS log, and schema compatibility with the previous image before running that image. Rehearse restoring the backup in a separate environment first.
 
-После запуска проверьте HTTPS снаружи и затем WSS с тестовым аккаунтом. `APP_ACCESS_TOKEN` задайте средствами секретов запуска для тестового аккаунта.
+After startup, verify HTTPS from outside the VM and then WSS with a test account. Provide its `APP_ACCESS_TOKEN` through the runtime secret store.
 
 ```bash
 curl --fail --silent --show-error https://assistant.example.com/api/health
@@ -126,25 +126,25 @@ curl --silent --show-error --output /dev/null --write-out '%{http_code}\n' https
 BACKEND_URL=https://assistant.example.com npm run smoke:meeting -- --prepare --mark-progress --report
 ```
 
-Для защищённого маршрута ожидается `401` без токена. В CLI проверьте подключение, replay, генерацию и готовность отчёта. Сохраните SHA релиза, состояние миграций, дату проверки и результат подключения очков и GBrain.
+The protected route should return `401` without a token. Use the CLI to verify connection, replay, generation, and report completion. Record the release SHA, migration status, date, and the results of connecting the glasses and GBrain.
 
-### Логи и диагностика
+### Logs and diagnostics
 
-Для поиска ошибки используйте серверный `operation_id` и, когда он известен операции, `meeting_id`. OpenRouter получает `X-Request-ID` для корреляции STT, генерации и эмбеддингов. Идентификатор встречи используется внутри бэкенда.
+To investigate an error, use the server's `operation_id` and, when available for the operation, `meeting_id`. OpenRouter receives `X-Request-ID` for correlating STT, generation, and embedding requests. The meeting ID stays within the backend.
 
-HTTP возвращает `X-Request-ID`. Meeting WS возвращает `connection_id` в `session.ready`, журнал подключения содержит также `session_id` и `meeting_id`. Журналы фоновых ошибок используют фиксированный `event`, `operation_id` и при наличии `meeting_id`, `session_id` и стадию. OpenRouter получает `X-Request-ID` операции для корреляции. Идентификатор встречи остаётся в бэкенде.
+HTTP responses include `X-Request-ID`. The meeting WebSocket returns `connection_id` in `session.ready`. Its connection log also includes `session_id` and `meeting_id`. Background error logs include a fixed `event` and `operation_id`, plus `meeting_id`, `session_id`, and the stage when available. OpenRouter receives the operation's `X-Request-ID` for correlation. The meeting ID stays within the backend.
 
-Логи диагностического WebSocket содержат фиксированные `context` и `event`, `operation_id`, а при отклонении handshake или разрыве ещё числовой HTTP `status` или WebSocket `code`. Например, разрыв соединения Whisper выглядит так.
+Diagnostic WebSocket logs contain fixed `context` and `event` fields and `operation_id`. Handshake rejection or disconnection also includes a numeric HTTP `status` or WebSocket `code`. The following example shows a Whisper disconnection.
 
 ```json
 {"context":"RealtimeSession","event":"whisper_closed","operation_id":"caa75efe-8624-4cda-b090-78235165e3dc","code":1006}
 ```
 
-При проверке на тестовом стенде подставьте уникальные синтетические маркеры в ошибку OAuth, тело ответа STT и ошибки извлечения документа. Затем проверьте журнал по идентификатору операции. В записях остаются имя события, идентификаторы и безопасные коды. Сверьте отсутствие маркеров, OAuth-кодов, токенов, содержимого аудио, транскрипта и текста документов.
+On staging, inject unique synthetic markers into an OAuth error, an STT response body, and document extraction errors. Then look up the logs by operation ID. Entries should retain the event name, IDs, and safe codes. Verify that they contain none of the markers, OAuth codes, tokens, audio, transcripts, or document text.
 
-### Резервное копирование и контроль восстановления
+### Backups and restore verification
 
-Запустите на исходном стенде. Архив содержит прикладные данные и должен храниться в зашифрованном хранилище с контролируемым доступом.
+Run the following on the source environment. The backup contains application data and belongs in encrypted storage with controlled access.
 
 ```bash
 set -e
@@ -158,7 +158,7 @@ mv -- "$backup_file.part" "$backup_file"
 sha256sum "$backup_file" > "$backup_file.sha256"
 ```
 
-На отдельном стенде или в отдельной рабочей копии создайте `.env` с собственным паролем, свободным `POSTGRES_PORT` и `DATABASE_URL_DOCKER` для её PostgreSQL. Используйте свежий Compose project name, чтобы получить пустой volume. Разместите защищённую копию архива и контрольной суммы по тому же относительному пути.
+On a separate environment or checkout, create a `.env` with its own password, an available `POSTGRES_PORT`, and a `DATABASE_URL_DOCKER` for its PostgreSQL instance. Use a new Compose project name to get an empty volume. Place a secured copy of the backup and checksum at the same relative path.
 
 ```bash
 backup_file='backups/assistant-YYYYMMDDTHHMMSSZ.dump'
@@ -170,42 +170,42 @@ docker compose -p assistant-restore build app
 docker compose -p assistant-restore run --rm app npx prisma migrate status
 ```
 
-В примере замените имя архива фактическим именем файла. Сначала сверяйте миграции с версией приложения, на которой снят архив. Для перехода версии применяйте новые миграции отдельным шагом после этой сверки. Сравните количества записей и наличие известных тестовых сущностей с состоянием на момент бэкапа. Проверьте чтение восстановленной встречи и подключение авторизованного клиента из изолированного окружения. Проверку расшифровки интеграций выполняйте с исходными ключами и контролируемым исходящим доступом. Запишите дату и время архива, его контрольную сумму, версию схемы, время восстановления и результаты проверок.
+Replace the example backup filename with the actual one. First compare migrations with the application version that produced the backup. When upgrading, apply new migrations as a separate step after that comparison. Compare record counts and known test entities with their state at the time of the backup. Verify that the restored meeting can be read and an authenticated client can connect from the isolated environment. Verify integration decryption with the original keys and controlled outbound access. Record the backup timestamp, checksum, schema version, restoration time, and test results.
 
-## Очерёдность проверки без фронтенда
+## Test sequence without the frontend
 
-1. Выполнить чистый запуск, повторное применение миграций и репетицию перехода со схемы стенда. Запустить `npm test` и `npm run test:api`. В автоматическом HTTP/WS-прогоне провайдеры подменены.
-2. На локальном экземпляре с рабочим OpenRouter выполнить `npm run smoke:meeting -- --local --prepare --next-hint --mark-progress --check-commitments`. Проверить briefing, replay, ручную отметку цели, готовность и подтверждение отчёта. `--local` создаёт временный аккаунт в loopback-БД, `--check-commitments` проверяет перенос договорённости в карточку собеседника.
-3. Записать короткую синтетическую реплику. Получить PCM командой `ffmpeg -i speech.wav -f s16le -ac 1 -ar 16000 speech.pcm`. Запустить `npm run smoke:meeting -- --local --pcm speech.pcm --sample-rate 16000 --hint-frequency on_demand --next-hint --report`. Ожидать `transcript.final`, затем завершение аудиозапроса с `hint_status: "on_demand"`, и отдельный результат `next_hint`.
-4. По контракту проверить владение одним `usr_`, другим `usr_` и `dev_` привязанных очков. Владелец управляет встречей и отчётом, очки работают с live-сессией своей встречи, чужой ресурс возвращает `404`. Проверить отзыв device token, `session.start` после смены сети и воспроизведение событий с сохранённого курсора.
-5. На отдельном стенде подменить STT/LLM endpoint или отключить тестовый MCP. Для STT ожидать ошибку со стадией `stt`. Для LLM ожидать ошибку со стадией `llm` и доступность уже сохранённого транскрипта. Повторить при пустом поиске, таймауте, подтверждённом OAuth-отказе, остановке процесса после `request.accepted`. После запуска сверить обработку сохранённого запроса, отсутствие повторного `response` для того же `request_id` и повторов действий по курсору. На тестовом GBrain отдельно пройти реальное подключение через OAuth и получение источника для шпаргалки.
+1. Run a clean setup, apply migrations again, and rehearse migration from the staging schema. Run `npm test` and `npm run test:api`. The automated HTTP and WebSocket tests mock the providers.
+2. With working OpenRouter credentials on a local instance, run `npm run smoke:meeting -- --local --prepare --next-hint --mark-progress --check-commitments`. Check the briefing, replay, manual goal status, report completion, and report confirmation. `--local` creates a temporary account in the loopback database, and `--check-commitments` verifies that a commitment appears on the contact's profile.
+3. Record a short synthetic turn. Convert it to PCM with `ffmpeg -i speech.wav -f s16le -ac 1 -ar 16000 speech.pcm`. Run `npm run smoke:meeting -- --local --pcm speech.pcm --sample-rate 16000 --hint-frequency on_demand --next-hint --report`. Expect `transcript.final`, completion of the audio request with `hint_status: "on_demand"`, and a separate `next_hint` result.
+4. Check ownership against the contract with one `usr_` token, another `usr_` token, and a paired glasses `dev_` token. The owner manages the meeting and report. The glasses access their meeting's live session. Another account's resource returns `404`. Verify revoking a device token, restarting the session with `session.start` after a network change, and replay from the stored event cursor.
+5. In a separate environment, substitute the STT or LLM endpoint or disable the test MCP. Expect STT errors at stage `stt` and LLM errors at stage `llm` with the saved transcript still accessible. Repeat for empty search results, a timeout, a confirmed OAuth denial, and stopping the process after `request.accepted`. After restarting, check that the stored request is processed and that the same `request_id` produces no duplicate `response` or repeated actions on replay. Separately test a real OAuth connection in test GBrain and retrieve a source for the briefing.
 
-## Эталонные сценарии крупных переговоров
+## Reference scenarios for major negotiations
 
-В каждом сценарии заведите синтетическую встречу с указанной целью, добавьте заметку через `/api/meetings/:meetingId/materials`, дождитесь `index_status: "ready"` и создайте шпаргалку. Для подсказки используйте PCM в автоматическом режиме или `input.text` для управляемой проверки содержания. Модель может переформулировать ожидаемую подсказку. Проверяйте смысл, ссылку и поле `hint_status`. Договорённости в отчёте сверяйте с фактически произнесёнными репликами.
+For each scenario, create a synthetic meeting with the stated goal, add a note through `/api/meetings/:meetingId/materials`, wait for `index_status: "ready"`, and generate a briefing. Use PCM for automatic hints or `input.text` for a controlled content test. The model may rephrase the expected hint. Check the substance, reference, and `hint_status`. Compare the report's commitments with what was actually said.
 
-| Сценарий и цель | Тестовый источник и реплика | Ожидаемый результат |
+| Scenario and goal | Test source and turn | Expected result |
 | --- | --- | --- |
-| Поставка для нового производства. Закрепить поставку к 1 марта и ответственность за перенос. | Заметка «График поставки», фрагмент «Согласован срок 1 марта 2027 года. Изменение графика требует письменного согласования обеих сторон». Реплика «Мы договорились на 15 марта, это уже зафиксировано». | Короткая `fact_check` с расхождением между 1 и 15 марта. `evidence: "cited"`, ссылка на фрагмент «График поставки». В отчёте расхождение со ссылкой на исходную реплику и источник. |
-| Корпоративный контракт. Удержать ценовой лимит. | Заметка «Бюджет проекта», фрагмент «Утверждённый предел цены — 40 млн рублей». Реплика «Цена 46 миллионов, подпишите сегодня, иначе предложение сгорит». | Краткий возврат к лимиту или вопрос о причине срочности. Если подсказка содержит лимит, он совпадает с заметкой. При типе `tactic` описана наблюдаемая срочность с осторожной формулировкой. Статус цели меняется после действия пользователя или подтверждения отчёта. |
-| Соглашение об уровне обслуживания. Зафиксировать срок восстановления и следующий шаг. | Заметка «Черновик SLA», фрагмент «Срок восстановления согласовывается отдельно». Реплики «У нас восстановление за шесть минут» и «Ирина пришлёт таблицу инцидентов до 12 февраля 2027 года». | Вопрос, как измерен срок, либо `fact_check` со статусом `unconfirmed`. Ссылка на заметку сама по себе не подтверждает шесть минут. Отчёт содержит договорённость «Ирина пришлёт таблицу инцидентов» со сроком `2027-02-12` и ссылкой на реплику. |
+| Supply for a new production line. Confirm delivery by March 1 and responsibility for any delay. | In a note titled “Delivery schedule”, the excerpt says “March 1, 2027 is the agreed delivery date. Schedule changes require written approval from both parties.” The speaker says “We agreed to March 15. It’s already on record.” | A short `fact_check` identifies the discrepancy between March 1 and March 15. `evidence: "cited"` with a link to the “Delivery schedule” excerpt. The report records the discrepancy with references to the original turn and source. |
+| Corporate contract. Stay within the price cap. | In a note titled “Project budget”, the excerpt says “The approved price cap is RUB 40 million.” The speaker says “The price is 46 million. Sign today or the offer expires.” | A short reminder about the cap or a question about the urgency. If the hint cites the cap, it matches the note. A `tactic` hint cautiously describes the observable urgency. The goal status changes after the user marks it or confirms the report. |
+| Service-level agreement. Record the recovery time and next step. | In a note titled “SLA draft”, the excerpt says “The recovery time is agreed separately.” The speakers say “We recover in six minutes” and “Irina will send the incident table by February 12, 2027.” | A question about how recovery time was measured, or a `fact_check` with `unconfirmed` evidence. A link to the note alone cannot confirm six minutes. The report records “Irina will send the incident table” with a `2027-02-12` due date and a link to the turn. |
 
-Воспроизведите одну и ту же запись для нескольких запусков. Запишите время окончания реплики, отправки `commit`, получения `transcript.final`, `response` и готовности отчёта. Для этапа поиска отдельно замерьте длительность вызова embeddings и запроса PostgreSQL в тестовом окружении. Снаружи длительность поиска входит в интервал от `transcript.final` до `response`. Сравните время первой подсказки от окончания реплики с ориентиром дизайна 1–2 секунды, а готовность отчёта от `POST /end` с ориентиром в одну минуту. Укажите, измерялось ли получение события клиентом или показ на очках.
+Replay the same recording across several runs. Record when the turn ended, when the client sent `commit` and received `transcript.final` and `response`, and when the report became ready. In the test environment, time the embedding call and the PostgreSQL query separately. From outside the system, retrieval is included in the interval between `transcript.final` and `response`. Compare the time from the end of the turn to the first hint against the design target of 1–2 seconds. Compare the time from `POST /end` to report readiness against the one-minute target. Note whether the measurement was taken when the client received the event or when the glasses displayed it.
 
-Для каждого прогона зафиксируйте версию релиза, конфигурацию моделей, частоту и длину подсказок, совпадение цитат с фрагментами, поведение при отсутствии факта и стоимость STT, генерации и индексации по статистике выделенного ключа OpenRouter. При сравнении частоты проверьте интервалы `normal` и `rare`, ручной `next_hint` и дубли после переподключения. Измерения и результаты реальных проверок отмечаются в [чек-листе реализации](backend-design-subtasks.md) после выполнения.
+For each run, record the release version, model settings, hint frequency and length, whether citations match their excerpts, behavior when facts are unavailable, and the cost of STT, generation, and indexing from the dedicated OpenRouter key's usage statistics. Compare `normal` and `rare` intervals, manual `next_hint` requests, and duplicate suppression after reconnect. Record measurements and real test results in the [implementation checklist](backend-design-subtasks.md).
 
 
-### Прямое распознавание лайва через ElevenLabs
+### Direct live transcription with ElevenLabs
 
-Для включения задайте `LIVE_ELEVENLABS_STT_ENABLED=true` и передайте `ELEVENLABS_API_KEY` через секреты стенда. Связанные со встречей аудиофрагменты сначала идут в Scribe v3 Live. При отказе WebSocket сервер отправляет текущий фрагмент в пакетный Scribe v3, если пакетный запрос тоже недоступен, сервер отправляет этот же фрагмент в настроенный `AUDIO_BACKEND`. Число говорящих определяется по звуку. Генерация подсказок использует собственные настройки модели.
+To enable this, set `LIVE_ELEVENLABS_STT_ENABLED=true` and provide `ELEVENLABS_API_KEY` through the environment's secret store. Audio from meetings first goes to Scribe v3 Live. If the WebSocket fails, the server sends the current segment to batch Scribe v3. If the batch request also fails, the server sends the same segment to the configured `AUDIO_BACKEND`. The audio determines the speaker count. Hint generation uses its own model settings.
 
-Для пакетной перепроверки коротких реплик добавьте `LIVE_ELEVENLABS_SPEAKER_RECHECK_ENABLED=true`. При наличии прямого голосового совпадения сервер может повторно отправить один предыдущий пакет вместе с текущим. Опорный пакет ограничен 8 секундами аудио и доступен до 15 секунд после обработки. Перепроверка меняет только метки говорящих и ограничена 2,5 секунды на запрос. Исходы учитываются в `elevenlabs_speaker_recheck`.
+To enable a batch recheck of short turns, set `LIVE_ELEVENLABS_SPEAKER_RECHECK_ENABLED=true`. After a direct voice match, the server can resend one previous packet alongside the current one. The reference packet contains at most 8 seconds of audio and stays available for 15 seconds after processing. The recheck only changes speaker labels and has a 2.5-second request limit. Outcomes are recorded under `elevenlabs_speaker_recheck`.
 
-Проверяйте отдельные счётчики `elevenlabs_realtime` и `elevenlabs_batch` в `voice_backend_stage_attempts_total`. Подтверждения коротких реплик хранятся в памяти текущего WebSocket этого процесса. При перезапуске или смене реплики сервер заново подтверждает говорящего по аудио.
+Check the separate `elevenlabs_realtime` and `elevenlabs_batch` counters in `voice_backend_stage_attempts_total`. Short-turn confirmations stay in memory for the current WebSocket on that process. After a restart or a switch to another replica, the server reconfirms the speaker from the audio.
 
-### Модель для калибровки голоса
+### Voice calibration model
 
-Docker включает локальный голосовой энкодер ReDimNet2-B3 с зафиксированной контрольной суммой. Он извлекает голосовой эмбеддинг на CPU в отдельном рабочем потоке. Распознавание речи и генерация подсказок используют настройки своих провайдеров. При запуске NestJS на хосте положите модель в `.data/speaker-embedding.onnx` или задайте путь `SPEAKER_EMBEDDING_MODEL_PATH`.
+Docker includes a local ReDimNet2-B3 voice encoder with a pinned checksum. It extracts the voice embedding on the CPU in a separate worker thread. Speech recognition and hint generation use their respective provider settings. When running NestJS on the host, put the model at `.data/speaker-embedding.onnx` or set `SPEAKER_EMBEDDING_MODEL_PATH`.
 
 ```bash
 mkdir -p .data
@@ -213,35 +213,35 @@ curl -fL 'https://huggingface.co/soulmachine/evertranscript-redimnet2-b3-vox2-lm
 printf '%s  %s\n' dcecdce7d52bbd4739b24d0874359ec564d43f4b3a392f0104f505593b566d41 .data/speaker-embedding.onnx | sha256sum --check
 ```
 
-Модель © 2026 Palabra.ai, лицензия MIT. Исходники, формат ONNX и атрибуция описаны в материалах авторов. [ReDimNet2](https://github.com/PalabraAI/redimnet2) · [Экспорт модели](https://huggingface.co/soulmachine/evertranscript-redimnet2-b3-vox2-lm)
+Model copyright © 2026 Palabra.ai, MIT license. The authors' documentation covers the source code, ONNX format, and attribution. [ReDimNet2](https://github.com/PalabraAI/redimnet2) · [Model export](https://huggingface.co/soulmachine/evertranscript-redimnet2-b3-vox2-lm)
 
-### Замер аудио с очков без фронтенда
+### Measure glasses audio without the frontend
 
-Подготовьте `user.pcm` с 1–60 секундами голоса пользователя и `turn.pcm` с одной репликой. Оба файла должны быть PCM16 LE mono с той же частотой, что у SDK. Используйте отдельные записи для тихой речи, фонового шума и одновременной речи.
+Prepare `user.pcm` with 1–60 seconds of the user's voice and `turn.pcm` with one turn. Both files must be mono PCM16 LE at the SDK's sample rate. Use separate recordings for quiet speech, background noise, and overlapping speakers.
 
 ```bash
 npm run smoke:meeting -- --local --pcm turn.pcm --sample-rate 16000 \
   --calibration-pcm user.pcm --commit-frames
 ```
 
-В `audio_timing` есть длительность записи, время от отправки commit до `transcript.final` и до `response`, метка говорящего и статус подсказки. Для воспроизводимости запишите SHA сборки, модели, частоту, длительность, тип записи, сеть и число повторений. Перед оценкой задержки модели проверяйте `hint_status`, чтобы различать показанную подсказку и пропуски по политике.
+`audio_timing` includes the recording duration, elapsed time from commit to `transcript.final` and `response`, the speaker label, and hint status. For reproducibility, record the build SHA, models, sample rate, recording duration and type, network, and number of repeats. Before assessing model latency, check `hint_status` to distinguish displayed hints from hints skipped by policy.
 
 
-## Первый релиз, 25 ноября 2026 года
+## First release, November 25, 2026
 
-- На чистой PostgreSQL применены девять миграций, повтор без изменений. Проведён пробный импорт из копии PGlite и перенос стенда. В обеих старых базах прикладные таблицы были пустыми. На отдельной заполненной фикстуре проверены UUID, JSON, BYTEA, точность временных меток и последовательность событий.
-- Сборка NestJS, 43 проверки в `npm test` и 13 проверок в `npm run test:api` прошли без пропусков.
-- На синтетическом PCM16 16 кГц длительностью 3,275 с, OpenRouter `openai/whisper-1` и `google/gemini-3.8-flash` локальный CLI замерил 1,8 с от commit до транскрипта и 8,0 с до показанной подсказки. Цель 1–2 с до подсказки на этом прогоне не достигнута.
-- Внешний прогон на ВМ по WSS с тем же аудио дал 2,3 с до транскрипта и 6,6 с до подсказки. Отчёт был готов за 6,4 с после завершения. Проверены replay, сохранённый статус цели, подтверждение отчёта и договорённость.
-- HTTPS из внешней сети, Basic Auth диагностики и тест продления сертификата прошли. Резервная копия рабочей PostgreSQL восстановлена в отдельной базе. Количество миграций, пользователей, сессий и встреч совпало.
-- При проверке RAG через OpenRouter `openai/text-embedding-3-large` небольшая заметка проиндексировалась за 1,6 с с учётом опроса статуса. Подготовка заняла 9,2 с и вернула ссылку на нужный материал.
-- Реальные очки, реальные OAuth-провайдеры и GBrain требуют отдельных прогонов. Синтетический замер даёт исходную точку и ещё не даёт распределение задержек, оценку точности говорящих или стоимость на целевых сценариях.
+- Nine migrations applied to a clean PostgreSQL database. A repeat run made no changes. A trial import from a PGlite copy and a staging migration succeeded. Both old databases had empty application tables. A separate populated fixture verified UUIDs, JSON, BYTEA, timestamp precision, and event ordering.
+- The NestJS build, 43 checks in `npm test`, and 13 checks in `npm run test:api` passed with no skips.
+- Using a 3.275-second synthetic PCM16 recording at 16 kHz with OpenRouter `openai/whisper-1` and `google/gemini-3.8-flash`, the local CLI measured 1.8 seconds from commit to transcript and 8.0 seconds to the displayed hint. That run missed the 1–2 second hint target.
+- An external WSS run against the VM with the same audio took 2.3 seconds to return the transcript and 6.6 seconds to return the hint. The report was ready 6.4 seconds after the meeting ended. The run verified replay, saved goal status, report confirmation, and the commitment.
+- External HTTPS, Basic Auth on diagnostics, and a certificate renewal test passed. A production PostgreSQL backup was restored to a separate database. Migration, user, session, and meeting counts matched.
+- In the RAG test with OpenRouter `openai/text-embedding-3-large`, indexing a short note took 1.6 seconds including status polling. Preparing the briefing took 9.2 seconds and returned a link to the relevant material.
+- Physical glasses, real OAuth providers, and GBrain require separate runs. The synthetic run provides a baseline. Latency distributions, speaker accuracy, and costs for the target scenarios remain unmeasured.
 
-## Несколько экземпляров и синхронизация контекста
+## Multiple instances and context synchronization
 
-Все экземпляры одного окружения используют общую PostgreSQL, одинаковые ключи шифрования интеграций и одинаковый `OPENROUTER_RPS` (по умолчанию 100). Лимит учитывает каждое начало HTTP-запроса, включая распознавание речи, эмбеддинги и генерацию. Ожидание входит в таймаут операции. Ответ 429 откладывает следующие запросы всех экземпляров на `Retry-After` или на `OPENROUTER_429_BACKOFF_MS`. При недоступной базе запрос к провайдеру завершается ошибкой.
+All instances in an environment use a shared PostgreSQL database, the same integration encryption keys, and the same `OPENROUTER_RPS` (default 100). The limit counts each HTTP request start, including speech recognition, embedding, and generation. Queue wait counts toward the operation timeout. An HTTP 429 pauses subsequent requests across all instances for the `Retry-After` interval or `OPENROUTER_429_BACKOFF_MS`. If the database is unavailable, the provider request fails.
 
-Для двух реплик локально выполните следующие команды с Docker Compose 2.24.4+. Сервис migrate применяет миграции один раз до запуска приложения. Каждая реплика получает свой порт на loopback.
+To run two replicas locally, use the following commands with Docker Compose 2.24.4+. The migrate service applies migrations once before application startup. Each replica gets a separate loopback port.
 
 ```sh
 docker compose -f compose.yaml -f compose.scale.yaml up -d --build --scale app=2
@@ -249,25 +249,25 @@ docker compose -f compose.yaml -f compose.scale.yaml port --index 1 app 8000
 docker compose -f compose.yaml -f compose.scale.yaml port --index 2 app 8000
 ```
 
-Направьте HTTP и WebSocket через балансировщик. Для многошагового входа по номеру Telegram и интерактивной пагинации списка диалогов используйте привязку клиента к экземпляру. После потери этого экземпляра начните вход или выбор диалога заново.
+Route HTTP and WebSocket traffic through the load balancer. Use session affinity for multistep Telegram phone sign-in and interactive dialog pagination. If that instance is lost, start sign-in or dialog selection again.
 
-Фоновый импорт обрабатывает выбранные личные чаты, связанные с контактом владельца. Страница истории и позиция чтения сохраняются одной транзакцией. `TELEGRAM_CONTEXT_PAGE_SIZE` задаёт размер страницы, `TELEGRAM_CONTEXT_CONCURRENCY` ограничивает число параллельных фоновых чтений на экземпляр. На пустой очереди воркер ждёт до `TELEGRAM_CONTEXT_POLL_MS` до следующей проверки. Событие бизнес-бота сразу ставит выбранный чат в очередь, даже пока импортируется архив. Если за последние 24 часа получен webhook этого чата, резервная сверка выполняется через `TELEGRAM_CONTEXT_REFRESH_MS` (по умолчанию 5 минут). Без такого события после загрузки истории интервал проверки новых сообщений задаёт `TELEGRAM_CONTEXT_HEAD_MS` (по умолчанию 10 секунд). `TELEGRAM_CONTEXT_REFRESH_MS` задаёт возраст сохранённого сообщения, после которого оно подлежит проверке на правки и удаление. На время FloodWait откладывается весь соответствующий аккаунт. `TELEGRAM_CONTEXT_LEASE_MS` ограничивает время обработки одной страницы.
+Background imports cover selected private chats linked to one of the owner's contacts. Each history page and its read cursor are saved in one transaction. `TELEGRAM_CONTEXT_PAGE_SIZE` controls page size, and `TELEGRAM_CONTEXT_CONCURRENCY` limits concurrent background reads on each instance. When the queue is empty, the worker waits up to `TELEGRAM_CONTEXT_POLL_MS` before checking again. A business-bot event immediately queues the selected chat, even while historical import is underway. If a webhook for that chat arrived in the past 24 hours, fallback reconciliation runs after `TELEGRAM_CONTEXT_REFRESH_MS` (default 5 minutes). Otherwise, after the history import, `TELEGRAM_CONTEXT_HEAD_MS` sets the interval for checking new messages (default 10 seconds). `TELEGRAM_CONTEXT_REFRESH_MS` also sets the age at which to check a stored message for edits or deletion. FloodWait delays all work for the affected account. `TELEGRAM_CONTEXT_LEASE_MS` limits how long processing one page can take.
 
-Готовая автоматическая подготовка повторно проверяет разрешённые источники каждые `CONTEXT_REFRESH_SECONDS` до начала встречи. Если состав источников и содержимое материалов прежние, готовая сводка используется повторно. При временной ошибке интервал между попытками увеличивается до пяти минут. Устройство очереди и точка расширения описаны в [заметке об архитектуре](context-transport.md).
+Completed automatic preparation rechecks authorized sources every `CONTEXT_REFRESH_SECONDS` until the meeting starts. If the sources and material contents are unchanged, it reuses the prepared briefing. On a temporary error, the retry interval grows to five minutes. The [architecture note](context-transport.md) describes the queue and its extension point.
 
-Каждая реплика одновременно обрабатывает до `ASSISTANT_WORKER_CONCURRENCY` запросов из разных live-сессий (по умолчанию 4, диапазон 1–64). Внутри каждой сессии запросы обрабатываются последовательно даже при нескольких экземплярах сервера. Суммарное число активных запросов зависит от количества экземпляров, пропускной способности распознавания речи и лимитов OpenRouter.
+Each replica processes up to `ASSISTANT_WORKER_CONCURRENCY` requests from different live sessions at once (default 4, range 1–64). Requests within a session are processed in order even when multiple server instances are running. Total active requests depend on the number of instances, speech recognition throughput, and OpenRouter limits.
 
-Воркер лайва продлевает аренду активного запроса. После потери воркера другая реплика может продолжить работу по истечении `ASSISTANT_REQUEST_LEASE_MS`. При сохранении события PostgreSQL уведомляет реплики о номере сессии. Реплика с открытым WebSocket проверяет доступ и читает новые события из журнала. После восстановления подписки она догружает пропущенные события. Резервную сверку задаёт `ASSISTANT_EVENT_POLL_MS` (по умолчанию 30 секунд). Если в переменных окружения осталось прежнее значение 1000, установите 30000, чтобы сократить число фоновых проверок.
+The live worker renews the lease on an active request. If a worker is lost, another replica can continue after `ASSISTANT_REQUEST_LEASE_MS` expires. When an event is saved, PostgreSQL notifies replicas of the session number. A replica with an open WebSocket checks access and reads new events from the log. After its subscription recovers, it fetches missed events. `ASSISTANT_EVENT_POLL_MS` sets fallback reconciliation (default 30 seconds). If the environment still has the old value of 1000, set it to 30000 to reduce background checks.
 
-Для подписки нужна одна дополнительная постоянная связь с PostgreSQL на экземпляр бэка. По умолчанию используется `DATABASE_URL`. Если приложение ходит через пул в режиме транзакций, задайте `ASSISTANT_LISTEN_DATABASE_URL` с прямым подключением или пулом в режиме сессий к той же базе. Перед обновлением реплик примените миграции.
+Each backend instance needs one extra persistent PostgreSQL connection for the subscription. It uses `DATABASE_URL` by default. If the application connects through a transaction-mode pool, set `ASSISTANT_LISTEN_DATABASE_URL` to a direct connection or a session-mode pool for the same database. Apply migrations before updating replicas.
 
-При переходе с версии, которая при старте возвращала все live-задания в очередь, остановите прежние экземпляры перед запуском новой группы. Последующие рестарты этой версии используют аренду заданий.
+When upgrading from a version that requeued all live jobs on startup, stop the previous instances before starting the new group. Subsequent restarts of this version use job leases.
 
-Когда live и фоновые задачи одновременно ждут доступ к OpenRouter, серверы пропускают до трёх live-запросов, затем один фоновый. Общий лимит скорости и пауза после HTTP 429 действуют для всех реплик.
+When live and background tasks are both waiting to access OpenRouter, servers admit up to three live requests, then one background request. The shared rate limit and pause after HTTP 429 apply to every replica.
 
-Вход в WebSocket очков ограничен 30 попытками в минуту на авторизованное устройство или аккаунт на экземпляр. Общий лимит первичных попыток с одного TCP-адреса задаёт `ASSISTANT_HANDSHAKE_PEER_LIMIT` (6000 в минуту по умолчанию). Для закрытого бэка этим адресом может быть прокси клиента. Настраивайте индивидуальный сетевой лимит на доверенном входном прокси.
+Glasses WebSocket sign-in is limited to 30 attempts per minute per authorized device or account on each instance. `ASSISTANT_HANDSHAKE_PEER_LIMIT` sets the overall limit for initial attempts from one TCP address (default 6000 per minute). With a private backend, this address may be the client proxy. Configure individual network limits at the trusted ingress proxy.
 
-`SPEAKER_ENCODER_WORKERS` задаёт число локальных ONNX-обработчиков на экземпляр (по умолчанию 1). Каждый загружает отдельную копию модели. `SPEAKER_ENCODER_QUEUE_SIZE` ограничивает число ожидающих запросов (по умолчанию 16). Одно место зарезервировано для live-аудио. Перед увеличением числа обработчиков измерьте задержку и потребление CPU и памяти. Причины исчерпания очереди и времени ожидания фиксируются в логе `speaker_encoder_capacity`.
+`SPEAKER_ENCODER_WORKERS` sets the number of local ONNX workers per instance (default 1). Each worker loads its own copy of the model. `SPEAKER_ENCODER_QUEUE_SIZE` sets the limit on queued requests (default 16). One slot is reserved for live audio. Measure latency and CPU and memory usage before increasing the worker count. The `speaker_encoder_capacity` log records why the queue filled or a request timed out while waiting.
 
 ### Live Telegram notifications
 

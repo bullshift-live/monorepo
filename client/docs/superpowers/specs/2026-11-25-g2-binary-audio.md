@@ -1,26 +1,26 @@
-# Передача голоса G2 в live-сессию встречи
+# Send G2 audio to a live meeting session
 
-## Цель
+## Goal
 
-Доставить на backend каждый байт PCM, полученный WebView от Even Hub SDK. Первая версия использует бинарный WebSocket и исходный PCM16 little-endian, mono, 16 кГц. Это 32 000 байт звука в секунду до заголовков. Кодек в эту версию не входит. Задержку накопления, доставки и подтверждения измеряем отдельно от времени обработки реплики моделью.
+Deliver every PCM byte that the Even Hub SDK passes to the WebView to the backend. The first version uses a binary WebSocket and raw mono PCM16 little-endian audio at 16 kHz. This is 32,000 audio bytes per second before frame headers. Codec support is outside the scope of this version. Measure buffering, delivery, and acknowledgment latency separately from model processing time.
 
-## Старт и остановка
+## Start and stop
 
-Клиент принимает идентификатор встречи и токен текущего пользователя. Для проверки в эмуляторе предусмотреть ввод этих данных в WebView до старта. Токен живёт в памяти. Клиент создаёт сессию через POST /api/meetings/:meetingId/live-sessions, открывает /api/meetings/:meetingId/live, передаёт session.start и дожидается session.resumed. В ответ на действие пользователя после успешного создания страницы G2 клиент подписывается на onEvenHubEvent и включает микрофон через audioControl(true). При отказе SDK показывает ошибку. Во время захвата на очках виден индикатор. Объявить разрешения на микрофон очков и сетевой доступ к backend.
+The client accepts the meeting ID and the current user's token. For simulator testing, let users enter both in the WebView before starting. Keep the token in memory. The client creates a session with POST /api/meetings/:meetingId/live-sessions, opens /api/meetings/:meetingId/live, sends session.start, and waits for session.resumed. After successfully creating the G2 page, the client responds to a user action by subscribing to onEvenHubEvent and enabling the microphone with audioControl(true). Show an error if the SDK rejects the request. Display an indicator on the glasses during capture. Declare permissions for the glasses microphone and network access to the backend.
 
-Один старт создаёт одну реплику для этого первого этапа. Повторные нажатия во время запуска или завершения идемпотентны. При остановке выключить микрофон, дослать остаток, дождаться audio.accepted для всех фреймов и выполнить input_audio_buffer.commit с фактическим frame_count. Отдельно показывать доставку на сервер и постановку в обработку. При пустой записи commit не отправлять. Для непрерывных переговоров понадобится последующая сегментация. В первом этапе автоматически завершать реплику до превышения серверного лимита 1 МиБ и сообщать об этом пользователю.
+Each start creates one turn in this first phase. Repeated taps during startup or shutdown are idempotent. When stopping, turn off the microphone, send any remaining audio, wait for audio.accepted for every frame, and send input_audio_buffer.commit with the actual frame_count. Show delivery to the server and admission for processing separately. Skip the commit when the recording is empty. Continuous meetings will require segmentation in a later phase. In this phase, automatically finish the turn before it exceeds the server's 1 MiB limit and inform the user.
 
-## Формат на проводе
+## Wire format
 
-Управление и подтверждения используют существующие JSON-сообщения. В авторизованной сессии бинарное сообщение содержит версию протокола (1 байт, значение 1), UUID реплики (16 байт), seq (uint16 big-endian с нуля), затем исходные байты PCM. Версия 1 фиксирует формат звука. Каждый непустой audioEvent уже содержит блок PCM. Клиент отправляет его сразу при наличии места в окне подтверждений и бюджете отправки. Размер и период события переменные. Учитывать серверный лимит 1200 аудиофреймов за минуту на пользователя: при нехватке бюджета или свободного слота последовательно объединять накопившиеся байты перед следующей отправкой в пределах лимитов реплики. При остановке дослать остаток через ту же очередь. На эмуляторе измерить byteLength и интервалы между событиями, а также время от колбэка до отправки. На сервере валидировать версию, длину, выравнивание по 2 байта и seq, использовать те же проверки владельца, лимиты, appendFrame, подтверждения и правила дедупликации, что и для JSON. Преобразование в существующий формат хранения допускается только после получения на сервере. Существующие JSON-клиенты продолжают работать.
+Control and acknowledgment messages use existing JSON messages. In an authenticated session, a binary message contains the protocol version (one byte with value 1), the turn UUID (16 bytes), seq (zero-based uint16 big-endian), and the raw PCM bytes. Version 1 fixes the audio format. Each nonempty audioEvent already contains a PCM block. Send it immediately when the acknowledgment window and send budget allow. Event sizes and intervals vary. Account for the server limit of 1,200 audio frames per user per minute. When the budget or window is exhausted, concatenate buffered bytes in order before the next send, within the turn limits. On stop, send the remainder through the same queue. In the simulator, measure byteLength, intervals between events, and the time from callback to send. On the server, validate version, length, two-byte alignment, and seq. Reuse the same ownership checks, limits, appendFrame, acknowledgments, and deduplication rules as for JSON. Convert to the existing storage format only after the server receives the frame. Existing JSON clients continue to work.
 
-## Ошибки и восстановление
+## Errors and recovery
 
-Хранить неподтверждённые фреймы только в памяти. Держать до четырёх отправленных фреймов без ACK. При обрыве или тайм-ауте подтверждения остановить микрофон и предложить повторную доставку в ту же сессию с теми же request_id и seq. После потери ACK на commit повторить идемпотентный commit. Ограничить очередь объёмом одной реплики. При переполнении, выходе, отказе микрофона или ошибке обработки показывать точное состояние. Освобождать подписки и микрофон при завершении. Не записывать аудио и токены в логи.
+Keep unacknowledged frames in memory only. Allow up to four sent frames without an ACK. On disconnection or acknowledgment timeout, stop the microphone and offer to redeliver to the same session with the same request_id and seq. If the commit ACK is lost, repeat the idempotent commit. Limit the queue to one turn. Show the precise state on overflow, exit, microphone rejection, or a processing error. Release subscriptions and the microphone on completion. Keep audio and tokens out of logs.
 
-## Проверка
+## Verification
 
-- Через эмулятор проверить явный старт, видимый индикатор, остановку, отображение отказа SDK и разрыв соединения. Возможности физического микрофона G2 проверяются отдельно при появлении устройства.
-- Автоматически провести известный PCM-поток через клиентскую упаковку, реальный WebSocket backend и сборку реплики. Сравнить длину и SHA-256 до отправки и после сборки. Для теста использовать локальную заглушку аудиопровайдера.
-- Проверить короткий последний блок, пустую запись, повтор фрейма после потери ACK, пропуск seq, неверную версию, нечётную длину PCM, бинарный пакет до авторизации и сохранение JSON-протокола.
-- Настроить ESLint для TypeScript клиента с проверками необработанных Promise. Команды lint, проверки типов, тестов и сборки должны воспроизводиться через pnpm.
+- Use the simulator to verify explicit start, the visible indicator, stop, SDK rejection, and disconnection. Test the physical G2 microphone separately when a device is available.
+- Automatically send a known PCM stream through client framing, a real backend WebSocket, and turn assembly. Compare byte length and SHA-256 before sending and after assembly. Use a local audio provider stub.
+- Verify a short final block, an empty recording, replaying a frame after a lost ACK, a gap in seq, an invalid version, an odd PCM byte length, a binary packet before authentication, and continued support for the JSON protocol.
+- Configure TypeScript ESLint rules for unhandled promises in the client. Linting, type checking, tests, and the build must be reproducible through pnpm.

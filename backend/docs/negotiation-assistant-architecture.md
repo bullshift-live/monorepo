@@ -1,56 +1,56 @@
-# Архитектура live-помощника
+# Live assistant architecture
 
-Полный проектный документ: [[negotiation-assistant-design]].
+See the [full design document](negotiation-assistant-design.md).
 
-## Потоки данных
+## Data flows
 
 ```mermaid
 sequenceDiagram
-  actor U as Пользователь
-  participant G as Очки
+  actor U as User
+  participant G as Glasses
   participant W as WebApp
   participant A as Backend API · NestJS
   participant S as Whisper · STT
   participant C as Context Builder
-  participant D as Контекст встречи
+  participant D as Meeting context
   participant O as OpenRouter
 
-  U->>W: Задаёт цель встречи и загружает документы
-  W->>A: Сохранить контекст встречи
-  A->>D: Сохранить цель и документы
+  U->>W: Set the meeting goal and upload documents
+  W->>A: Save the meeting context
+  A->>D: Save the goal and documents
 
-  G->>W: Передаёт аудио
-  W->>A: Аудио по WebSocket
-  A->>S: Аудио на транскрибацию
-  S-->>A: Распознанный текст
-  A->>C: Реплика и история разговора
-  C->>D: Получить нужный контекст
-  D-->>C: Цель и релевантные материалы
-  C->>O: Текст реплики и контекст
-  O-->>C: Текстовая подсказка
-  C-->>A: Готовая подсказка
-  A-->>W: Подсказка по WebSocket
-  W-->>G: Показать текст на очках
+  G->>W: Send audio
+  W->>A: Stream audio over WebSocket
+  A->>S: Send audio for transcription
+  S-->>A: Return transcribed text
+  A->>C: Send the turn and conversation history
+  C->>D: Retrieve the relevant context
+  D-->>C: Return the goal and relevant materials
+  C->>O: Send the turn text and context
+  O-->>C: Return a text hint
+  C-->>A: Return the finished hint
+  A-->>W: Deliver the hint over WebSocket
+  W-->>G: Display text on the glasses
 ```
 
-## Роли компонентов
+## Component responsibilities
 
-- **Очки** передают аудио, принимают жесты и показывают короткие подсказки. Длинные ответы остаются в WebApp.
-- **WebApp** создаёт встречу, загружает документы и цели, запускает live-сессию и отображает ход разговора.
-- **NestJS API** принимает файлы и WebSocket-события, связывает транскрипцию с контекстом и возвращает события клиенту.
-- **Whisper** локально превращает аудио в текст. В OpenRouter отправляется текст, а не исходное аудио.
-- **Context Builder** собирает цель встречи, последние реплики и нужные выдержки из документов.
-- **OpenRouter** анализирует реплики в контексте встречи и формирует краткую текстовую подсказку.
+- **Glasses** send audio, receive gestures, and display short hints. Longer responses stay in the WebApp.
+- **WebApp** creates meetings, uploads documents and goals, starts the live session, and displays the conversation as it progresses.
+- **NestJS API** accepts files and WebSocket events, combines transcription with context, and returns events to the client.
+- **Whisper** transcribes audio locally. OpenRouter receives only the transcribed text.
+- **Context Builder** gathers the meeting goal, recent turns, and relevant document excerpts.
+- **OpenRouter** analyzes turns in the context of the meeting and generates a short text hint.
 
-## Важное для live-режима
+## Live-mode requirements
 
-1. Не отправлять запрос в модель на каждый аудиофрейм. Сначала Whisper выделяет завершённую реплику или смысловой фрагмент.
-2. Не добавлять в каждый запрос все документы. Для небольшого контекста можно передать его напрямую; RAG нужен, когда документов много или важен поиск конкретных фактов.
-3. Показывать подсказки коротко и по делу, не пытаясь определять правдивость или намерения человека только по голосу.
-4. Подтверждение жестом нужно для действий, которые что-то отправляют или меняют. Аналитическая подсказка не должна выполнять действие сама.
+1. Wait for Whisper to identify a completed turn or a coherent segment before requesting model output. Individual audio frames do not trigger model requests.
+2. Include only the documents needed for each request. Small contexts can be sent directly. Use RAG when there are many documents or the query needs to find a specific fact.
+3. Keep hints short and relevant. A voice alone cannot establish whether someone is telling the truth or what they intend.
+4. Require gesture confirmation before an action sends or changes anything. Analytical hints should only suggest actions.
 
-## Этапы реализации
+## Implementation phases
 
-- **MVP:** загрузка текста цели и документов, live-аудио → Whisper → контекст встречи → OpenRouter → короткий текстовый совет.
-- **Следующий этап:** загрузка PDF/DOCX, извлечение текста, хранение документов и поиск релевантных фрагментов через RAG.
-- **Клиентский этап:** выбор жестов и компактная верстка текстовой подсказки на очках.
+- **MVP** — Upload goal text and documents. Process live audio through Whisper, combine the transcript with meeting context, send it to OpenRouter, and return short text advice.
+- **Next phase** — Support PDF and DOCX uploads, text extraction, document storage, and RAG retrieval of relevant excerpts.
+- **Client phase** — Choose gestures and design a compact layout for text hints on the glasses.

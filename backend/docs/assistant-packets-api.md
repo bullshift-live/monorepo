@@ -1,150 +1,150 @@
-# Пакетный помощник: очки → фронт → backend → очки
+# Packet-based assistant from glasses to frontend to backend and back
 
-## Соединение и ответственность
+## Connection and responsibilities
 
-Очки общаются с приложением Even на телефоне через SDK. WebApp телефона открывает WSS к backend и передаёт аудио/текст. Backend возвращает **текст**, frontend показывает его на очках. Путь `/api/assistant/live` работает без RAG. Путь встречи использует поиск по материалам и истории, описанный в [контракте встреч](backend-foundation-api.md). Ответ выводится текстом. При `AUDIO_BACKEND=openrouter` backend отправляет собранный WAV в OpenRouter STT (по умолчанию `elevenlabs/scribe-v2`), затем передаёт транскрипт текстовой модели OpenRouter с контекстом предыдущих реплик. `AUDIO_BACKEND=whisper` использует локальную транскрибацию.
+The glasses communicate with the Even app on the phone through the SDK. The phone's web app opens a secure WebSocket connection to the backend and sends audio or text. The backend returns **text**, which the frontend displays on the glasses. The `/api/assistant/live` endpoint works without retrieval-augmented generation (RAG). The meeting endpoint searches materials and meeting history as described in the [meeting contract](backend-foundation-api.md). With `AUDIO_BACKEND=openrouter`, the backend sends the assembled WAV file to OpenRouter STT, which defaults to `elevenlabs/scribe-v2`. It passes the transcript and previous turns to the OpenRouter text model. `AUDIO_BACKEND=whisper` uses local transcription.
 
-WebSocket живёт, пока клиент может поддерживать соединение. Backend не может самостоятельно включить сеть/приложение телефона или восстановить потерянный сокет. После потери сети frontend переподключается с задержкой 1, 2, 4, 8 секунд, затем максимум 30 секунд, с небольшим случайным разбросом. При уходе телефона в фон работа зависит от ограничений ОС и приложения Even: постоянное фоновое соединение не гарантируется.
+The WebSocket remains open while the client can maintain the connection. The backend cannot turn on the phone's network, launch the Even app, or restore a lost socket on its own. After a network interruption, the frontend reconnects after 1, 2, 4, and 8 seconds, then backs off to a maximum of 30 seconds with slight random jitter. When the phone goes into the background, the connection depends on the operating system and Even app restrictions. A persistent background connection is not guaranteed.
 
-## Открытие или восстановление
+## Opening or resuming a session
 
-Endpoint: `wss://<host>/api/assistant/live` (локально `ws://localhost:8000/api/assistant/live`). Первое сообщение отправить в течение 10 секунд:
+Connect to `wss://<host>/api/assistant/live` (`ws://localhost:8000/api/assistant/live` locally). Send the first message within 10 seconds.
 
 ```json
 { "type": "session.start", "access_token": "dev_..." }
 ```
 
-Допустимы токены `usr_...` или `dev_...` из основного контракта. Токен передаётся в первом сообщении, не в URL. Ответ:
+Use a `usr_...` or `dev_...` token from the main API contract. Pass the token in the first message and keep it out of the URL. The server answers with this event.
 
 ```json
 { "type": "session.ready", "session_id": "<uuid>", "connection_id": "<uuid>", "status": "open", "expires_at": "..." }
 ```
 
-Сохранить `session_id` на телефоне. `connection_id` меняется при каждом подключении и пригоден для поиска в логах. Сервер затем пересылает сохранённые события и отправляет `{ "type": "session.resumed", "session_id": "...", "last_event_id": 0 }`. После этого можно отправлять пакеты.
+Save `session_id` on the phone. `connection_id` changes on each connection and can help locate it in the logs. The server then replays saved events and sends `{ "type": "session.resumed", "session_id": "...", "last_event_id": 0 }`. The client can send packets once it receives that message.
 
-Для восстановления того же разговора:
+Send this message to resume the same conversation.
 
 ```json
 { "type": "session.start", "access_token": "dev_...", "session_id": "<uuid>", "after_event_id": 42 }
 ```
 
-`after_event_id` — номер последнего **обработанного и сохранённого клиентом** события. Он не должен превышать полученные от сервера номера. События имеют общий возрастающий `event_id`, пропуски между номерами нормальны. Отображение дедуплицировать по `event_id`; при потере клиентской истории передать 0 и получить всю доступную ленту. Сессия хранится 7 дней с момента создания; после истечения или при чужом ID восстановление отклоняется. Для device token сервер проверяет доступ каждые 10 секунд и ограничивает проверку 5 секундами. При отзыве или истечении сервер закрывает WS с 1008 и событием `error.code = session_revoked` в течение 15 секунд при штатной работе. Сбой проверки возвращает `session_verification_unavailable` и 1011. Пользователь может возобновить ту же сессию своим действующим `usr_` токеном. Один device token допускает до двух параллельных WS на экземпляр, при превышении `device_connection_limit_reached` и 1008. После разрыва TCP обнаружение сокета может занять до 60 секунд.
+Set `after_event_id` to the ID of the last event the client **processed and saved**. It must not exceed the IDs received from the server. Events share an increasing `event_id` sequence, and gaps are normal. Deduplicate displayed events by `event_id`. If client history is lost, pass 0 to retrieve the entire available feed. A session remains available for seven days after creation. Resuming an expired session or a session belonging to another user is rejected. For a device token, the server checks access every 10 seconds with a 5-second timeout. If a token is revoked or expires, the server closes the WebSocket with code 1008 and emits `error.code = session_revoked` within 15 seconds under normal operation. If the check fails, it returns `session_verification_unavailable` and code 1011. The user can resume the same session with a valid `usr_` token. A single device token allows up to two concurrent WebSockets per server instance. Additional connections receive `device_connection_limit_reached` and code 1008. It can take up to 60 seconds to detect a socket after a TCP disruption.
 
-## Пакет аудио
+## Audio packets
 
-### Отдельные фреймы из SDK
+### Individual SDK frames
 
-В Even Hub SDK 0.0.10 байты микрофона доступны в `event.audioEvent.audioPcm` как `Uint8Array`. После `session.resumed` клиент может передавать на `/api/meetings/:meetingId/live` или `/api/assistant/live` бинарные сообщения. Одно сообщение содержит один фрейм.
+Even Hub SDK 0.0.10 exposes microphone bytes in `event.audioEvent.audioPcm` as a `Uint8Array`. After `session.resumed`, the client can send binary messages to `/api/meetings/:meetingId/live` or `/api/assistant/live`. Each message contains one frame.
 
-| Смещение, байт | Содержимое |
+| Byte offset | Contents |
 | --- | --- |
-| 0 | Версия протокола, значение 1 |
-| 1–16 | 16 байт UUID реплики в порядке пар шестнадцатеричных цифр его строковой записи |
-| 17–18 | Номер фрейма `seq`, uint16 big-endian, от 0 до 999 |
-| 19 и далее | PCM signed 16-bit little-endian, mono, 16 кГц. Длина чётная, от 2 байт до 1 МиБ в пределах лимита реплики |
+| 0 | Protocol version. Set to 1. |
+| 1–16 | The utterance UUID's 16 bytes, in the order of the hexadecimal digit pairs in its string representation. |
+| 17–18 | Frame number `seq`, unsigned 16-bit big-endian integer, from 0 to 999. |
+| 19 onward | Signed 16-bit little-endian mono PCM at 16 kHz. Length must be even, from 2 bytes to 1 MiB within the utterance limit. |
 
-В `audio.accepted` сервер возвращает UUID в нижнем регистре с дефисами. Эту строку передавайте в `request_id` при commit. После переподключения повторяйте неподтверждённые фреймы с исходными UUID и номерами. Команды и подтверждения передаются текстовыми JSON-сообщениями.
+The server returns the UUID in lowercase with hyphens in `audio.accepted`. Use this string as `request_id` when committing the utterance. After reconnecting, resend unacknowledged frames with their original UUIDs and sequence numbers. Commands and acknowledgments are sent as text JSON messages.
 
-Клиенты с JSON-кодированием могут передавать PCM при 16 или 24 кГц через `input_audio_buffer.append`.
+Clients using JSON encoding can send 16 or 24 kHz PCM with `input_audio_buffer.append`.
 
 ```json
 { "type": "input_audio_buffer.append", "request_id": "speech_003", "seq": 0, "sample_rate": 16000, "audio": "<base64 PCM16 mono>" }
 ```
 
-Каждый фрейм получает `seq` с 0 без пропусков в пределах одной реплики. Частоту указывать в соответствии с реальным аудио SDK; backend поддерживает 16000/24000 Hz. Ответ после сохранения в БД: `{ "type": "audio.accepted", "request_id": "speech_003", "seq": 0, "duplicate": false, "committed": false }`.
+Assign framing sequence numbers `seq` starting at 0 with no gaps within an utterance. Set the sample rate to match the SDK audio. The backend supports 16000 and 24000 Hz. After saving the frame to the database, the server responds with `{ "type": "audio.accepted", "request_id": "speech_003", "seq": 0, "duplicate": false, "committed": false }`.
 
-В конце реплики (например, после остановки записи кнопкой) отправить:
+Send this message at the end of an utterance, for example after stopping recording with the button.
 
 ```json
 { "type": "input_audio_buffer.commit", "request_id": "speech_003", "frame_count": 12 }
 ```
 
-Backend проверяет наличие всех фреймов 0–11 и собирает WAV. В режиме `openrouter` WAV отправляется в OpenRouter STT, затем транскрипт передаётся текстовой модели OpenRouter. В режиме `whisper` сначала вызывается локальный STT, затем текст передаётся OpenRouter. Для отдельных фреймов запросы к моделям не выполняются: одна законченная реплика даёт одно событие `response` при успешной генерации. В live-сессии встречи ей предшествует `transcript.final`. Если есть пропуски, commit отклоняется, фреймы остаются для досылки. Одновременно можно собирать одну незавершённую реплику на сессию, до 1000 фреймов и 1 МиБ аудио. Лимит append — 1200/мин на пользователя.
+The backend checks that all frames 0–11 are available and assembles a WAV file. In `openrouter` mode, the WAV file is sent to OpenRouter STT, then the transcript is sent to the OpenRouter text model. In `whisper` mode, the backend calls local STT before sending the text to OpenRouter. Individual frames do not trigger model requests. Each complete utterance produces one `response` event when generation succeeds. A `transcript.final` event precedes it in a live meeting session. If frames are missing, the server rejects the commit and retains received frames while the client resends the missing ones. Each session can collect one unfinished utterance at a time, up to 1000 frames and 1 MiB of audio. The append limit is 1200 requests per minute per user.
 
-После reconnect повторить фреймы с теми же `request_id`/`seq` и содержимым: дубликат не добавится дважды, изменённое содержимое того же номера отклоняется. Фреймы переживают перезапуск backend. Повтор commit после успешного принятия возвращает статус прежнего запроса. Если append отвечает `committed: true`, реплика уже поставлена на обработку и досылка не нужна.
+After reconnecting, resend the same frame content with the same `request_id` and `seq`. Duplicates are ignored, and different content with the same sequence number is rejected. Frames survive a backend restart. Repeating a commit after it is accepted returns the status of the original request. If append responds with `committed: true`, the utterance has already been queued and does not need to be resent.
 
-`{ "type": "input_audio_buffer.clear" }` удаляет незавершённые фреймы и возвращает `audio.cleared`. Перед `session.close` нужно выполнить commit или clear. Пока автоматического VAD в этом пакетном пути нет: границы реплики определяет frontend.
+`{ "type": "input_audio_buffer.clear" }` removes unfinished frames and returns `audio.cleared`. Commit or clear remaining frames before `session.close`. The frontend determines the utterance boundaries, as this packet path does not perform automatic VAD.
 
-### Завершённая реплика одним пакетом
+### A complete utterance in one packet
 
-Frontend собирает завершённую реплику и отправляет её одним сообщением. Один пакет — один запрос к ассистенту. Это не произвольные короткие фреймы микрофона: разрезание каждой реплики на куски по 20 мс приведёт к отдельной обработке каждого куска. Границы реплик определяет frontend (VAD или начало/окончание записи кнопкой).
+The frontend assembles a complete utterance and sends it in a single message. Each packet is one assistant request. Splitting an utterance into arbitrary 20 ms microphone frames would cause each frame to be processed separately. The frontend determines the utterance boundaries through VAD or button-controlled recording.
 
 ```json
 {
   "type": "input.audio",
   "request_id": "speech_001",
-  "audio": "<base64 сырых PCM16 mono>",
+  "audio": "<base64 raw mono PCM16>",
   "sample_rate": 16000
 }
 ```
 
-Формат: signed PCM16 little-endian mono, без заголовка WAV. Допустимые частоты: 16000 или 24000 Hz, максимум 1 МиБ декодированного аудио. LC3, MP3, WebM и прочие кодеки сначала нужно декодировать на frontend. Backend оборачивает PCM в WAV. При `AUDIO_BACKEND=openrouter` WAV сначала отправляется модели транскрибации `OPENROUTER_STT_MODEL` (по умолчанию `elevenlabs/scribe-v2`), а полученный текст — модели `OPENROUTER_MODEL`; ключ и названия моделей задаются на backend. В опциональном режиме Whisper для ru/en используется мультиязычная `WHISPER_MODEL_ID=Systran/faster-whisper-small`.
+Use signed little-endian mono PCM16 without a WAV header. Supported sample rates are 16000 and 24000 Hz. The decoded audio limit is 1 MiB. Decode LC3, MP3, WebM, and other formats in the frontend before sending them. The backend wraps the PCM in a WAV file. With `AUDIO_BACKEND=openrouter`, it sends the WAV file to `OPENROUTER_STT_MODEL` (`elevenlabs/scribe-v2` by default) and sends the resulting text to `OPENROUTER_MODEL`. Configure the key and model names on the backend. The optional Whisper mode uses the multilingual `WHISPER_MODEL_ID=Systran/faster-whisper-small` for Russian and English.
 
-Готовый текст можно отправить без аудиовхода:
+You can send text directly without audio input.
 
 ```json
-{ "type": "input.text", "request_id": "speech_002", "text": "Что уточнить по контракту?" }
+{ "type": "input.text", "request_id": "speech_002", "text": "What should I clarify about the contract?" }
 ```
 
-`request_id`: 1–80 символов, латиница/цифры/`_`/`-`, уникален внутри сессии. Текст — до 12000 символов. Максимум 100 пакетов на отдельную сессию ассистента или 10 000 на live-сессию встречи, 30 новых попыток отправки в минуту на пользователя; максимум 20 незавершённых сессий на пользователя.
+A `request_id` must be unique within the session and contain 1–80 characters consisting of Latin letters, digits, `_`, or `-`. Text can contain up to 12000 characters. Limits are 100 packets per standalone assistant session or 10,000 per live meeting session, 30 new submission attempts per minute per user, and up to 20 unfinished sessions per user.
 
-Подтверждение принятия отправляется **после записи пакета в БД**:
+The server acknowledges acceptance **after saving the packet in the database**.
 
 ```json
 { "type": "request.accepted", "request_id": "speech_001", "status": "queued", "duplicate": false }
 ```
 
-Результат для дисплея очков:
+Result to display on the glasses.
 
 ```json
-{ "type": "response", "event_id": 43, "request_id": "speech_001", "transcript": "Сколько ждать поставку?", "text": "Уточните сроки поставки." }
+{ "type": "response", "event_id": 43, "request_id": "speech_001", "transcript": "How long will delivery take?", "text": "Clarify the delivery timeline." }
 ```
 
-`text` — текст для дисплея очков, ограничен 300 символами. `transcript` имеет тип `string | null`: для аудио в режиме `openrouter` это текст, возвращённый отдельным OpenRouter STT API; для `input.text` — исходный текст, в режиме Whisper — текст локальной транскрибации. Транскрипт и подсказка приходят после обработки собранного аудиопакета; отдельного живого STT потока по мере получения фреймов нет. Клиент может показать `text` независимо от наличия `transcript`. При ошибке распознавания/модели сохраняется `request.error` с `event_id`, `request_id` и `message`. Для новой попытки после терминальной ошибки нужно новое значение `request_id`.
+`text` is the content to display on the glasses, limited to 300 characters. `transcript` has type `string | null`. For audio in `openrouter` mode it contains the text returned by the separate OpenRouter STT API. For `input.text` it contains the original input. In Whisper mode it contains the local transcription. The transcript and hint arrive after the assembled audio packet has been processed. Frames do not produce a separate live STT stream. The client can display `text` even when `transcript` is absent. On a recognition or model error, the backend saves `request.error` with `event_id`, `request_id`, and `message`. Use a new `request_id` to retry after a terminal error.
 
-Пакеты одной сессии обрабатываются как диалог: для каждого нового запроса backend добавляет в контекст последние 10 успешных пар `transcript`/ответ (не более 20 сообщений). Сессии изолированы друг от друга. История встречи и документы пока не добавляются.
+Packets in one session are processed as a dialogue. For each new request, the backend adds the last 10 successful `transcript` and response pairs to the context, up to 20 messages. Sessions are isolated. Meeting history and documents are not yet added to this context.
 
-## Ограничения
+## Limits
 
-Один WS-кадр сообщения — до 2 МиБ. Реплика — до 1 МиБ декодированного PCM16 mono, то есть около 32,8 с при 16 кГц или 21,8 с при 24 кГц. Допускается до 1000 фреймов на реплику, одна незаконченная реплика на сессию, до 100 запросов за отдельную сессию ассистента или 10 000 за live-сессию встречи. До 10 запросов могут одновременно ожидать или обрабатываться в одной сессии. При переполнении приходит `error.code = assistant_queue_full`. Повторите тот же `request_id`, когда очередь освободится.
+Each WebSocket message frame can be up to 2 MiB. An utterance can contain up to 1 MiB of decoded mono PCM16, approximately 32.8 seconds at 16 kHz or 21.8 seconds at 24 kHz. Limits are 1000 frames per utterance, one unfinished utterance per session, 100 requests per standalone assistant session, or 10,000 per live meeting session. Up to 10 requests can be queued or processing in one session. When the queue fills, the server sends `error.code = assistant_queue_full`. Retry with the same `request_id` when there is room in the queue.
 
-В live-встрече после `request.accepted` за распознавание отвечает сервер. При временном сетевом сбое, HTTP 429 или 5xx основной обработчик повторяет запрос с тем же аудио и идентификатором после секундной паузы. Задача хранится в БД. Если распознавание фрагмента окончательно не удалось, сервер фиксирует ошибку в диагностике и завершает пакет пустым `response` с `hint_status: "no_hint"`. Нехватка средств имеет отдельный код `stt_insufficient_credits`. Фрагмент без речи завершается пустым `response` с `hint_status: "no_hint"`.
+In a live meeting, the server takes responsibility for recognition after `request.accepted`. On a temporary network failure, HTTP 429, or 5xx, the main processor retries with the same audio and identifier after one second. The job is stored in the database. If recognition ultimately fails, the server records the error in diagnostics and completes the packet with an empty `response` and `hint_status: "no_hint"`. Insufficient credits have the separate code `stt_insufficient_credits`. A segment with no speech also produces an empty `response` with `hint_status: "no_hint"`.
 
-На аккаунт допускается до 20 открытых или закрывающихся сессий. WS ограничивает добавление фреймов 1200 запросами/мин, commit и полные пакеты в сумме 30/мин, действия встречи 30/мин. При превышении частоты сервер возвращает `rate_limit_exceeded`. Для meeting WS после готовности отчёта событие с `redacted: true` сохраняет исходный ID, но не содержит `transcript`.
+Each account may have up to 20 sessions that are open or closing. WebSocket limits are 1200 frame appends per minute, a combined 30 commits and complete packets per minute, and 30 meeting actions per minute. The server returns `rate_limit_exceeded` when a rate is exceeded. Once the report is ready, a meeting WebSocket event with `redacted: true` retains its original ID and omits the `transcript`.
 
-## Разрывы и remote-режим
+## Disconnects and remote processing
 
-- До `request.accepted` пакет считается непринятым. Хранить его на frontend (например, IndexedDB) и повторить после reconnect с **тем же request_id и содержимым**.
-- Повтор такого пакета возвращает `duplicate: true` и его текущий статус (`queued`, `processing`, `completed`, `failed`), а не запускает второй запрос. Изменённое содержимое с тем же ID отклоняется.
-- После принятия обработка продолжается и без подключённого клиента. Аудио очищается после завершения/ошибки; в БД остаются хеш пакета, ответ, nullable `transcript` или ошибка и события.
-- При перезапуске backend незавершённые запросы из БД запускаются повторно. Если процесс упал после обращения к OpenRouter, но до сохранения результата, upstream-запрос может повториться. Гарантии единственного платного вызова модели при аварии нет; результат в ленте фиксируется один раз.
-- Сервер хранит очередь и результаты в PostgreSQL. Для восстановления после замены контейнера нужен прежний PostgreSQL. Текущая реализация рассчитана на один backend-процесс.
-- Отключённый сокет не завершает логическую сессию. Для её явного завершения отправить `session.close`.
+- A packet remains unaccepted until `request.accepted`. Save it in the frontend, for example in IndexedDB, and resend it after reconnecting with **the same request_id and contents**.
+- Resending the packet returns `duplicate: true` and its current status (`queued`, `processing`, `completed`, or `failed`) without starting another request. The server rejects different contents with the same ID.
+- Once the server accepts a packet, processing continues without a connected client. It clears the audio on completion or failure. The database retains the packet hash, the response and nullable `transcript` or the error, and the events.
+- After a backend restart, unfinished requests in the database run again. If the process crashes after calling OpenRouter but before saving the result, it may repeat the upstream request. A crash can therefore incur more than one paid model call, although the feed records the result once.
+- The server stores the queue and results in PostgreSQL. Restoring state after replacing a container requires the original PostgreSQL database. The current implementation assumes a single backend process.
+- Disconnecting a socket leaves the logical session open. Send `session.close` to close it explicitly.
 
-## Завершение
+## Closing a session
 
 ```json
 { "type": "session.close" }
 ```
 
-Сессия переходит в `closing`, новые пакеты не принимаются; backend завершает принятые запросы, сохраняет и отправляет `{ "type": "session.closed", "event_id": 44 }`. Закрытая сессия доступна для восстановления ленты до истечения 7 дней. Для нового разговора создать новую сессию. Обычный `WebSocket.close()` только отключает транспорт.
+The session transitions to `closing` and rejects new packets. The backend finishes accepted requests, saves the results, and sends `{ "type": "session.closed", "event_id": 44 }`. The feed of a closed session can still be restored within the seven-day retention window. Create a new session for a new conversation. Calling `WebSocket.close()` only disconnects the transport.
 
-Есть `ping` → `pong`; сервер также использует протокольный WebSocket ping/pong каждые 30 секунд. Медленный клиент отключается с кодом 1013 и должен восстановить ленту после reconnect. Ошибка формата приходит как `{ "type": "error", "message": "..." }`.
+The server answers `ping` with `pong` and uses WebSocket protocol ping/pong every 30 seconds. It disconnects slow clients with code 1013. Such clients must restore the feed after reconnecting. The server reports invalid formats as `{ "type": "error", "message": "..." }`.
 
-## HTTP для управления и восстановления ленты
+## HTTP session management and feed recovery
 
-Те же `usr_`/`dev_` токены в `Authorization: Bearer ...`:
+Use the same `usr_` or `dev_` token in `Authorization: Bearer ...`.
 
-- `POST /api/assistant/sessions` — создать сессию.
-- `GET /api/assistant/sessions/:id` — состояние и срок действия.
-- `GET /api/assistant/sessions/:id/events?after=42` — до 200 событий после курсора; запрашивать следующую страницу с последним `event_id`, пока страница не станет короче 200.
-- `POST /api/assistant/sessions/:id/close` — явное завершение.
+- `POST /api/assistant/sessions` creates a session.
+- `GET /api/assistant/sessions/:id` returns the status and expiration time.
+- `GET /api/assistant/sessions/:id/events?after=42` returns up to 200 events after the cursor. Request the next page with the last `event_id` until the page contains fewer than 200 events.
+- `POST /api/assistant/sessions/:id/close` closes the session explicitly.
 
-При подключении WebSocket передать созданный через HTTP `session_id`. Эти сессии независимы от сущности встречи; привязка к подготовленным встречам появится отдельно.
+When opening the WebSocket, pass the `session_id` created over HTTP. These sessions are independent of the meeting entity. Linking them to prepared meetings will be added separately.
 
-## Проверка бинарной доставки
+## Verifying binary delivery
 
-При наличии соседнего репозитория клиента интеграционный тест запускает его `AudioTransport`, передаёт PCM разными по размеру колбэками и сверяет длину и SHA-256 с данными на входе локальной заглушки STT. Команды выполняются из backend с `DATABASE_URL` отдельной тестовой PostgreSQL.
+If the client repository is checked out alongside the backend, the integration test runs the client's `AudioTransport`, passes PCM through callbacks of different sizes, and checks the length and SHA-256 against the bytes received by the local STT stub. Run the commands from the backend directory with `DATABASE_URL` pointing to a separate test PostgreSQL database.
 
 ```sh
 npm run db:migrate

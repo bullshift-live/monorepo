@@ -1,5 +1,5 @@
-# Очередь подготовки контекста
+# Context preparation queue
 
-PostgreSQL хранит задания в `auto_preparations`. Время следующей попытки задаёт `next_at`. Таймер вызывает `AutomaticPreparationWorker.wake()`, а обработчик захватывает доступную строку через `FOR UPDATE SKIP LOCKED`. Истёкшую аренду может забрать другая реплика.
+PostgreSQL stores jobs in `auto_preparations`. The `next_at` field sets the time of the next attempt. A timer calls `AutomaticPreparationWorker.wake()`, and the worker claims an available row with `FOR UPDATE SKIP LOCKED`. Another replica can reclaim an expired lease.
 
-Если по результатам нагрузочных тестов потребуется RabbitMQ или Kafka, потребитель сможет вызвать тот же `wake()`. PostgreSQL продолжит отвечать за захват и повторные попытки. Периодический опрос позволит восстановиться при потере или повторной доставке сигнала. Отдельный адаптер и публикацию событий можно добавить при выборе брокера.
+If load testing shows a need for RabbitMQ or Kafka, a consumer can call the same `wake()` method. PostgreSQL will continue to handle job claims and retries. Periodic polling provides recovery if a signal is lost or delivered more than once. Add a separate adapter and event publishing when choosing a broker.
