@@ -16,13 +16,14 @@ const hintLabels = { fact_check: "Fact check", question: "Question", goal: "Back
 export function SettingsPage() {
   const { t, i18n } = useTranslation()
   const { account, preferences, savePreferences, logout } = useAccount()
-  const [draft, setDraft] = useState(preferences)
+  const [edits, setEdits] = useState<Partial<Preferences>>({})
+  const draft = { ...preferences, ...edits }
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
   const [showCode, setShowCode] = useState(false)
   function change(patch: Partial<Preferences>) {
-    setDraft(value => ({ ...value, ...patch }))
+    setEdits(value => ({ ...value, ...patch }))
     setMessage("")
   }
   async function run(action: () => Promise<void>) {
@@ -38,7 +39,7 @@ export function SettingsPage() {
     <GlassesSettings />
     <form className={styles.form} onSubmit={event => {
       event.preventDefault()
-      void run(async () => { await savePreferences(draft); setMessage("Preferences saved.") })
+      void run(async () => { await savePreferences(edits); setEdits({}); setMessage("Preferences saved.") })
     }}>
       <section className={styles.card} aria-labelledby="settings-hints">
         <h2 id="settings-hints">{t("Hints on the lens")}</h2>
@@ -79,7 +80,7 @@ export function SettingsPage() {
           disabled={pending} checked={draft.retain_transcript} onChange={checked => change({ retain_transcript: checked })} />
         <p className={styles.help} id="settings-audio-policy">{t("Meeting audio is only used during processing.")} {t("When transcript retention is off, the report keeps short excerpts.")}</p>
       </section>
-      <div className={styles.actions}><button className={styles.save} disabled={pending}>{t("Save preferences")}</button>
+      <div className={styles.actions}><button className={styles.save} disabled={pending || !Object.keys(edits).length}>{t("Save preferences")}</button>
         {message && <p role="status" className={styles.feedback}>{t(message)}</p>}
       </div>
     </form>

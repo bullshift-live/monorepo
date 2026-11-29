@@ -5,14 +5,14 @@ test("interface, conversation and assistant languages persist independently", as
   let preferences: Preferences = {
     language: "en", hint_frequency: "normal", hint_types: [], retain_transcript: false,
   }
-  const writes: Preferences[] = []
+  const writes: Partial<Preferences>[] = []
   await page.addInitScript(() => sessionStorage.setItem("workspace.account.session", "test-token"))
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/me/preferences") {
-      const submitted = route.request().postDataJSON() as Preferences
+      const submitted = route.request().postDataJSON() as Partial<Preferences>
       writes.push(submitted)
-      preferences = { ...submitted }
+      preferences = { ...preferences, ...submitted }
       if (preferences.assistant_language === null) delete preferences.assistant_language
       return route.fulfill({ json: preferences })
     }
@@ -42,7 +42,7 @@ test("interface, conversation and assistant languages persist independently", as
   await page.getByLabel("Assistant language").selectOption({ label: "Use conversation language" })
   await page.getByRole("button", { name: "Save preferences" }).click()
   await expect(page.getByRole("status")).toHaveText("Preferences saved.")
-  expect(writes[1]).toMatchObject({ language: "ru", assistant_language: null })
+  expect(writes[1]).toEqual({ assistant_language: null })
   await page.reload()
   await expect(page.getByLabel("Assistant language").locator("option:checked")).toHaveText("Use conversation language")
 })

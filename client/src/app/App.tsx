@@ -38,6 +38,7 @@ function WorkspacePages() {
 function WorkspaceRoutes() {
   const { ready } = useWorkspace()
   useLayoutEffect(() => {
+    document.title = "Bullshift"
     const { pathname, search, hash } = window.location
     if (pathname === "/auth" || pathname === "/auth/") {
       // HashRouter owns the fragment. Leave the sign-in pathname once the account is ready.

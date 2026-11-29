@@ -35,8 +35,8 @@
 .headerInner { display: flex; align-items: center; gap: 1.5rem; max-width: 70rem; margin-inline: auto; padding: 0.875rem var(--gutter); }
 .brand { flex: 1; font: 800 1.25rem / 1 var(--display); letter-spacing: -0.02em; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .sections { display: flex; gap: 0.25rem 1.25rem; }
-.sections button { min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--muted); font: 500 1.0625rem / 1 Inter, system-ui, sans-serif; cursor: pointer; }
-.sections button:hover { color: var(--ink); }
+.sections a { display: flex; align-items: center; min-height: 2.75rem; text-decoration: none; color: var(--muted); font: 500 1.0625rem / 1 Inter, system-ui, sans-serif; cursor: pointer; }
+.sections a:hover { color: var(--ink); }
 .signIn { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1.25rem; border-radius: 999px; background: var(--alt); color: var(--ink); font-weight: 600; text-decoration: none; white-space: nowrap; }
 
 /* Quote */

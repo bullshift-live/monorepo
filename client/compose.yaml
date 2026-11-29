@@ -5,7 +5,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
     environment:
       VITE_WORKSPACE_WEB_URL: ${VITE_WORKSPACE_WEB_URL:-}
       VITE_GOOGLE_CALENDAR_CLIENT_ID: ${VITE_GOOGLE_CALENDAR_CLIENT_ID:-}

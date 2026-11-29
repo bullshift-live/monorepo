@@ -6,5 +6,5 @@ export type AudioInput = {
 };
 
 export class TranscriptionUnavailableError extends Error {
-  constructor(message: string, readonly retryable = true) { super(message); }
+  constructor(message: string, readonly retryable = true, options?: ErrorOptions) { super(message, options); }
 }

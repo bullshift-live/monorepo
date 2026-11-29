@@ -6,6 +6,9 @@ import { assistantLanguage } from "../auth/assistant-language";
 import { DatabaseService, type SqlExecutor } from "../database/database.service";
 import { operationLogFields, runWithOperation } from "../common/operation-context";
 import { uuidField } from "../common/validation";
+import { ElevenLabsRealtime, type RealtimeOwnerEvidence, type RealtimeSpeakerIdentity } from "../transcription/elevenlabs-realtime";
+import { cleanTranscript } from "../transcription/clean-transcript";
+import { amplifyQuietSpeech } from "../transcription/quiet-speech";
 import { WhisperService } from "../transcription/whisper.service";
 import { parseGoalStatus, type Goal } from "../meetings/meeting.validation";
 import { readLivePortraits } from "../people/telegram-portrait";
@@ -23,7 +26,7 @@ import { NoSpeechRecognizedError, OpenRouterService, TranscriptionCreditError, T
 import { composePrompt } from "../llm/master-prompt";
 import { AppConfigService } from "../config/app-config.service";
 import { SpeakerAttributionService, type SpeakerTurn } from "./speaker-calibration";
-import { confirmsShortOwner, type TimedWord, confirmContactMatches, recognizeMeetingSpeakers, summarizeSegments, transcribePacket, transcribeScribePacket, type SpokenPacket, type SpokenSegment } from "./live-speakers";
+import { confirmsShortOwner, type TimedWord, confirmContactMatches, recognizeMeetingSpeakers, refineShortScribeSpeakers, summarizeSegments, transcribePacket, transcribeScribePacket, type SpokenPacket, type SpokenSegment, type ScribeVoiceAnchor } from "./live-speakers";
 import { isUnresolvedShortTurn, shortSpeakerContext, shortSpeakerCorrections, type ShortSpeakerIdentity } from "./short-speaker-recheck";
 import { expireAssistantSessions } from "./report-retention";
 import { labelMeetingSpeaker } from "./speaker-labels";
@@ -82,7 +85,8 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly speakerAttribution?: SpeakerAttributionService,
     @Optional() private readonly mcpContext?: MeetingMcpContextService,
     @Optional() private readonly knowledge?: KnowledgeService,
-    @Optional() private readonly audioTest?: LiveAudioTest) {}
+    @Optional() private readonly audioTest?: LiveAudioTest,
+    @Optional() private readonly elevenLabs?: ElevenLabsRealtime) {}
 
   async onModuleInit() {
     await expireAssistantSessions(this.db);
@@ -358,6 +362,7 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
       );
       if (!updated.rows.length) throw new NotFoundException("Open live meeting session not found");
       outcome = "ok";
+      this.elevenLabs?.close(id);
       return { type: "speaker.calibrated", request_id: packet.request_id, ...(saveToAccount && { saved_to_account: updated.rows[0].saved }) };
     } finally {
       if (saveToAccount) {
@@ -420,8 +425,12 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
     });
     this.kick();return result;
   }
+  private directMeetingStt(meeting: boolean) {
+    return meeting && this.config.liveElevenLabsStt && this.config.elevenLabsKey ? this.elevenLabs : undefined;
+  }
+
   private checkAudioAvailability(meeting: boolean) {
-    if ((this.config.audioBackend === "openrouter" && !this.llm.isConfigured()) || (!meeting && Date.now() < this.audioUnavailableUntil)) {
+    if ((!this.directMeetingStt(meeting) && this.config.audioBackend === "openrouter" && !this.llm.isConfigured()) || (!meeting && Date.now() < this.audioUnavailableUntil)) {
       throw new ServiceUnavailableException({ code: "stt_temporarily_unavailable", message: "Recognition is temporarily unavailable. Retry the audio later." });
     }
   }
@@ -782,12 +791,29 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
     const speakerSignal = AbortSignal.any([signal, stop.signal]);
     const { audio, sample_rate } = job.packet;
     const encoder = this.speakerAttribution;
-    const analyze = (ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, guestMatches?: GuestMatch) => meeting && encoder
-      ? recognizeMeetingSpeakers(this.db, encoder, job.session_id, audio, sample_rate, profile, speakerSignal, ranges, ownerLabels, guestMatches).catch(() => [])
+    const direct = this.directMeetingStt(meeting);
+    const fingerprint = direct ? createHash("sha256").update(audio).digest("hex") : undefined;
+    const stream: {
+      result?: Awaited<ReturnType<ElevenLabsRealtime["transcribe"]>>;
+      profileKey?: string;
+      evidence?: RealtimeOwnerEvidence;
+      ownerAnchor?: ScribeVoiceAnchor;
+      recheckBlocked?: ReadonlySet<number | undefined>;
+      continuedOwner?: boolean;
+    } = {};
+    const analyze = (ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, guestMatches?: GuestMatch,
+      useOwnerAnchors = false, allowOwnerContextRecovery = false) => meeting && encoder
+      ? recognizeMeetingSpeakers(this.db, encoder, job.session_id, audio, sample_rate, profile, speakerSignal, ranges, ownerLabels, guestMatches,
+        useOwnerAnchors ? {useOwnerAnchors,allowOwnerContextRecovery,onOwnerProfile:effective=>{
+          if (effective && typeof effective === "object" && "model" in effective &&
+              "embedding" in effective && Array.isArray(effective.embedding)) {
+            stream.profileKey = createHash("sha256").update(JSON.stringify([effective.model,effective.embedding])).digest("hex");
+          }
+        }} : undefined).catch(() => [])
       : Promise.resolve([]);
     const scribe = meeting && this.config.audioBackend === "openrouter" && this.config.openRouterSttModel === "elevenlabs/scribe-v2";
     let reference: Buffer | undefined;
-    if (scribe && encoder && job.meeting_id && process.env.SCRIBE_REFERENCE_MEETING === job.meeting_id) {
+    if (!direct && scribe && encoder && job.meeting_id && process.env.SCRIBE_REFERENCE_MEETING === job.meeting_id) {
       const saved = profile ?? (await this.db.query<{profile:unknown}>(
         "SELECT u.speaker_profiles -> $2::text AS profile FROM assistant_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.id=$1::uuid",
         [job.session_id,encoder.modelId])).rows[0]?.profile;
@@ -826,6 +852,124 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
         sttMs += Date.now() - start;
       }
     };
+    const directTranscribe = async (wav:Buffer, signal:AbortSignal, onWords:(words:unknown)=>void,
+      stage:"elevenlabs_realtime" | "elevenlabs_batch") => {
+      const start=performance.now();
+      const realtime=stage==="elevenlabs_realtime";
+      const deadline=realtime ? AbortSignal.any([signal,AbortSignal.timeout(6000)]) : signal;
+      const pcm=wav.subarray(44);
+      const enhanced=amplifyQuietSpeech(pcm,sample_rate);
+      const input=enhanced===pcm ? wav : wavFromPcm(enhanced,sample_rate);
+      const language=job.meeting_language ?? undefined;
+      let outcome:"ok" | "skipped" | "error" | "timeout" = "error";
+      try {
+        const call=async()=>{
+          const result=realtime
+            ? (stream.result=await direct!.transcribe(job.session_id,enhanced,sample_rate,language,deadline))
+            : await direct!.transcribeBatch(input,language,deadline);
+          const text=cleanTranscript(result.text);
+          if (!text) throw new NoSpeechRecognizedError("ElevenLabs did not recognize speech");
+          onWords(result.words);
+          return text;
+        };
+        const text=await (this.audioTest ? this.audioTest.transcribe(job,input,call,input===wav ? undefined : wav) : call());
+        outcome="ok";
+        return text;
+      } catch(error) {
+        if (deadline.reason?.name==="TimeoutError" || (error instanceof Error && error.cause instanceof Error &&
+            error.cause.name==="TimeoutError")) outcome="timeout";
+        else if (error instanceof NoSpeechRecognizedError) outcome="skipped";
+        throw error;
+      } finally {
+        const duration_ms=Math.round(performance.now()-start);
+        sttMs+=duration_ms;
+        observeStage(stage,outcome,duration_ms);
+        this.logger.debug({event:"live_stt_stage",stage,outcome,duration_ms,...operationLogFields()});
+      }
+    };
+    const analyzeRealtime=async (ranges?:SpeakerTurn[]) => {
+      const turns=await analyze(ranges,undefined,undefined,true,true);
+      const {result,profileKey}=stream;
+      if (!result || !profileKey) return turns;
+      const labels=new Map<number,"owner" | "conflict">();
+      for (const turn of turns) {
+        const label=turn.packet_speaker;
+        if (label===undefined || turn.owner_continuation) continue;
+        const duration=turn.end_ms-turn.start_ms;
+        if (turn.person_id || turn.guest_tag!==undefined || turn.context_conflict && duration>=800) labels.set(label,"conflict");
+        else if (turn.speaker==="user" && duration>=800 && labels.get(label)!=="conflict") labels.set(label,"owner");
+      }
+      stream.evidence={profileKey,labels};
+      if (this.config.liveElevenLabsSpeakerRecheck) {
+        stream.recheckBlocked = new Set(turns.filter(turn => turn.context_conflict || turn.person_id ||
+          turn.guest_tag!==undefined || turn.speaker==="other").map(turn=>turn.packet_speaker));
+        const only = turns.length===1 ? turns[0] : undefined;
+        if (only?.speaker==="user" && only.embedding && !only.owner_continuation && !only.context_conflict &&
+            only.packet_speaker!==undefined && labels.get(only.packet_speaker)==="owner" && only.end_ms-only.start_ms>=1600) {
+          stream.ownerAnchor={start_ms:only.start_ms,end_ms:only.end_ms,speaker:"user"};
+        }
+      }
+      return turns.map<SpeakerTurn>(turn=>{
+        if (turn.packet_speaker===undefined || turn.speaker!=="unknown" || turn.context_conflict ||
+            turn.person_id || turn.guest_tag!==undefined || turn.embedding) return turn;
+        const currentEvidence=labels.get(turn.packet_speaker);
+        const identity=currentEvidence ? undefined : result.identity(turn.packet_speaker);
+        if (identity && identity.speaker!=="user") return {...turn,...identity};
+        if (turn.end_ms-turn.start_ms>1500 || currentEvidence==="conflict" ||
+            !result.recentOwner(turn.packet_speaker,profileKey,fingerprint)) return turn;
+        stream.continuedOwner=true;
+        return {...turn,speaker:"user"};
+      });
+    };
+    const recheckShortReplies = async (primary: Awaited<ReturnType<typeof transcribeScribePacket>>) => {
+      const {result,profileKey,recheckBlocked}=stream;
+      if (!direct || !result || !profileKey || !recheckBlocked || !fingerprint || signal.aborted) return;
+      const audioMs=Buffer.byteLength(audio,"base64")*500/sample_rate;
+      if (audioMs>6000) return;
+      const measured=new Set(primary.vectors.map(vector=>vector.index));
+      const eligible=new Set(primary.segments.flatMap((segment,index)=>{
+        const length=segment.end_ms-segment.start_ms;
+        const candidate=segment.speaker==="unknown" && !segment.person_id && segment.guest_tag===undefined &&
+          segment.packet_speaker!==undefined && !measured.has(index) && !recheckBlocked.has(segment.packet_speaker) &&
+          length>=200 && length<=1200;
+        return candidate ? [index] : [];
+      }));
+      if (!eligible.size) return;
+      const prior=result.previousOwnerPacket(profileKey,fingerprint);
+      if (!prior) return;
+      const pcm=Buffer.from(audio,"base64");
+      if (prior.pcm.length+pcm.length+44>this.config.maxAudioBytes) return;
+      const historyMs=prior.pcm.length*500/sample_rate;
+      const start=performance.now();
+      const deadline=AbortSignal.any([signal,AbortSignal.timeout(2500)]);
+      let outcome:"ok"|"skipped"|"error"|"timeout"="error";
+      let reason="provider_failed";
+      try {
+        const prepared=Buffer.concat([amplifyQuietSpeech(prior.pcm,sample_rate),amplifyQuietSpeech(pcm,sample_rate)]);
+        const review=await direct.transcribeBatch(wavFromPcm(prepared,sample_rate),job.meeting_language ?? undefined,deadline);
+        deadline.throwIfAborted();
+        const current=result.previousOwnerPacket(profileKey,fingerprint);
+        if (current?.pcm!==prior.pcm || current.anchor!==prior.anchor) {
+          outcome="skipped";
+          reason="context_changed";
+          return;
+        }
+        const matches=refineShortScribeSpeakers(primary.segments,review.words,review.text,historyMs,audioMs,prior.anchor,recheckBlocked)
+          .filter(index=>eligible.has(index));
+        for (const index of matches) primary.segments[index].speaker="user";
+        if (matches.length) stream.continuedOwner=true;
+        outcome=matches.length ? "ok" : "skipped";
+        reason=matches.length ? "identified" : "inconclusive";
+      } catch {
+        if (deadline.reason?.name==="TimeoutError") {outcome="timeout";reason="provider_timeout";}
+        else if (signal.aborted) {outcome="skipped";reason="cancelled";}
+      } finally {
+        const duration_ms=Math.round(performance.now()-start);
+        observeStage("elevenlabs_speaker_recheck",outcome,duration_ms);
+        this.logger.debug({event:"elevenlabs_speaker_recheck",outcome,reason,duration_ms,audio_ms:Math.round(audioMs),
+          history_ms:Math.round(historyMs),...operationLogFields()});
+      }
+    };
     try {
       const votes = new Map<RecentClip, number>();
       const verifyHistory = (words: TimedWord[][], owner: number) => {
@@ -834,9 +978,29 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
             votes.set(clip, confirmsShortOwner(clip.unresolved, words[i], owner) ? clip.confirmations + 1 : 0);
         });
       };
-      const recognize = async () => scribe
-        ? await transcribeScribePacket(audio, sample_rate, signal, transcribe, analyze, reference, history.map(clip=>clip.pcm), verifyHistory, guests, next=>{nextGuests=next;})
-        : await transcribePacket(audio, sample_rate, analyze(), transcribe, signal);
+      const configuredStt = () => scribe
+        ? transcribeScribePacket(audio, sample_rate, signal, transcribe, analyze, reference, history.map(clip=>clip.pcm), verifyHistory, guests, next=>{nextGuests=next;})
+        : transcribePacket(audio, sample_rate, analyze(), transcribe, signal);
+      const recognize = async () => {
+        if (!direct) return configuredStt();
+        try {
+          const primary=await transcribeScribePacket(audio,sample_rate,signal,
+            (wav,deadline,words)=>directTranscribe(wav,deadline,words,"elevenlabs_realtime"),analyzeRealtime);
+          await recheckShortReplies(primary);
+          return primary;
+        } catch(error) {
+          if (signal.aborted || !(error instanceof TranscriptionUnavailableError)) throw error;
+          stream.result=undefined;
+        }
+        try {
+          return await transcribeScribePacket(audio,sample_rate,signal,
+            (wav,deadline,words)=>directTranscribe(wav,deadline,words,"elevenlabs_batch"),
+            ranges=>analyze(ranges,undefined,undefined,true));
+        } catch(error) {
+          if (signal.aborted || !(error instanceof TranscriptionUnavailableError)) throw error;
+          return configuredStt();
+        }
+      };
       const recognized = await recognize();
       const { segments, vectors } = recognized;
       if (reference && this.audioTest) {
@@ -881,6 +1045,19 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
         throw error;
       });
       recordResolution(corrections.length ? "ok" : "skipped");
+      if (stream.result && fingerprint) {
+        if (stream.evidence) stream.result.rememberOwnerEvidence(fingerprint,stream.evidence,
+          stream.ownerAnchor && {pcm:Buffer.from(audio,"base64"),anchor:stream.ownerAnchor});
+        const confirmed: Array<readonly [number,RealtimeSpeakerIdentity]> = [];
+        for (const {index} of vectors) {
+          const {packet_speaker:label,speaker,guest_tag}=segments[index];
+          if (label!==undefined && (speaker==="user" || guest_tag!==undefined)) {
+            confirmed.push([label,speaker==="user" ? {speaker} : {speaker,guest_tag}]);
+          }
+        }
+        if (confirmed.length) stream.result.confirm(confirmed,fingerprint);
+        if (stream.continuedOwner) this.logger.debug({event:"live_owner_continuity",outcome:"ok",...operationLogFields()});
+      }
       for (const [clip, count] of votes) {
         clip.confirmations = count;
         if (count >= 2) clip.unresolved = undefined;
@@ -1033,7 +1210,10 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
       await tx.query("DELETE FROM assistant_audio_frames WHERE session_id=$1::uuid", [id]);
       return this.insertEvent(tx, id, { type: "session.closed" });
     });
-    if (event) this.forgetGuestSamples(id);
+    if (event) {
+      this.forgetGuestSamples(id);
+      this.elevenLabs?.close(id);
+    }
     if (event && this.scribeHistory?.session === id) {
       clearTimeout(this.scribeHistory.timer);
       this.scribeHistory = undefined;
@@ -1100,6 +1280,7 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy {
     await Promise.all([this.dispatcher, this.closingSweep, this.retentionSweep]);
     await Promise.all(this.activeJobs);
     await this.speakerRecheck;
+    this.elevenLabs?.clear();
     clearTimeout(this.scribeHistory?.timer);
     this.scribeHistory = undefined;
     for (const session of this.guestSamples.keys()) this.forgetGuestSamples(session);

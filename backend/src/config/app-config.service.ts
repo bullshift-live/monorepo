@@ -53,6 +53,9 @@ export class AppConfigService {
 
   readonly maxAudioBytes = MAX_AUDIO_BYTES;
   readonly audioBackend = this.audioMode();
+  readonly elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim() || "";
+  readonly liveElevenLabsStt = process.env.LIVE_ELEVENLABS_STT_ENABLED === "true";
+  readonly liveElevenLabsSpeakerRecheck = process.env.LIVE_ELEVENLABS_SPEAKER_RECHECK_ENABLED === "true";
   readonly voiceDiagnosticsEnabled = process.env.VOICE_DIAGNOSTICS_ENABLED === "true";
 
   readonly openRouterKey = process.env.OPENROUTER_API_KEY?.trim() || "";

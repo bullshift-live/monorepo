@@ -15,7 +15,7 @@ export type AccountContextValue = {
   account: Account
   preferences: Preferences
   api: <T>(path: string, init?: RequestInit) => Promise<T>
-  savePreferences: (value: Preferences) => Promise<void>
+  savePreferences: (value: Partial<Preferences>) => Promise<void>
   logout: () => Promise<void>
 }
 export const AccountContext = createContext<AccountContextValue | null>(null)

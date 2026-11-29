@@ -81,11 +81,12 @@ export class LiveAudioTest {
   }
 
   // Retried and lookahead jobs can arrive after stop. Bind to the packet's queue time.
-  async transcribe(job:{meeting_id?:string|null;session_id:string;request_id:string;created_at?:Date},wav:Buffer,call:()=>Promise<string>) {
+  async transcribe(job:{meeting_id?:string|null;session_id:string;request_id:string;created_at?:Date},wav:Buffer,call:()=>Promise<string>,sourceWav?:Buffer) {
     const time=job.created_at?.getTime();
     const run=time && this.runs.find(r=>r.meeting===job.meeting_id && r.session===job.session_id && time>=r.start && time<=r.end);
-    if(!run || !this.enabled(run.meeting) || run.tracedBytes+wav.length>64*1024*1024) return call();
-    run.tracedBytes+=wav.length;
+    const traceBytes=wav.length+(sourceWav?.length ?? 0);
+    if(!run || !this.enabled(run.meeting) || run.tracedBytes+traceBytes>64*1024*1024) return call();
+    run.tracedBytes+=traceBytes;
     const file=join(run.dir,`stt-${randomUUID()}`);
     const begin=Date.now();
     let outcome:"ok"|"error"="error",text:string|undefined;
@@ -93,6 +94,7 @@ export class LiveAudioTest {
     finally {
       try {
         await writeFile(file+".wav",wav,{mode:0o600});
+        if(sourceWav) await writeFile(file+".source.wav",sourceWav,{mode:0o600});
         await writeFile(file+".json",JSON.stringify({request_id:job.request_id,queued_at:job.created_at,
           started_at:new Date(begin),elapsed_ms:Date.now()-begin,pcm_sha256:hash(wav.subarray(44)),outcome,text}),{mode:0o600});
         observeStage("live_audio_test_write","ok",Date.now()-begin);

@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next"
-import { Link, Navigate } from "react-router-dom"
+import { Navigate } from "react-router-dom"
 import { storedToken } from "../../features/account/session-storage"
 import { useGlasses } from "../../platform/even-hub/context"
 import { requiresSystemBrowser } from "../../platform/workspace-browser"
@@ -53,21 +53,27 @@ function inTelegram() {
 }
 
 export function LandingPage() {
-  const { t } = useTranslation()
   const glasses = useGlasses()
   // The landing is for people visiting the site; the Even app, the simulator and Telegram open the workspace directly.
   if (storedToken()) return <Navigate to="/meetings" replace />
   if (requiresSystemBrowser(Boolean(glasses))) return <Navigate to="/app/auth" replace />
   if (inTelegram()) return <Navigate to="/auth" replace />
+  return <LandingContent />
+}
 
+export function LandingContent() {
+  const { t } = useTranslation()
   return <div className={styles.page}>
     <header className={styles.header}>
       <div className={styles.headerInner}>
-        <Link to="/" className={styles.brand}>Bullshift</Link>
+        <a href="/" className={styles.brand}>Bullshift</a>
         <nav aria-label={t("Sections")} className={styles.sections}>
-          {sections.map(([id, label]) => <button key={id} type="button" onClick={() => scrollTo(id)}>{t(label)}</button>)}
+          {sections.map(([id, label]) => <a key={id} href={`#${id}`} onClick={event => {
+            event.preventDefault()
+            scrollTo(id)
+          }}>{t(label)}</a>)}
         </nav>
-        <Link to="/auth" className={styles.signIn}>{t("Sign in")}</Link>
+        <a href="/auth" className={styles.signIn}>{t("Sign in")}</a>
       </div>
     </header>
 
@@ -89,7 +95,7 @@ export function LandingPage() {
             <h1>{t("Know who you’re negotiating with.")}</h1>
             <p className={styles.heroLead}>{t("A model of the other side, built from your chats, calls and files. During the talk your Even G2 lens shows a quiet hint, always with the source.")}</p>
             <div className={styles.actions}>
-              <Link to="/auth" className={styles.ctaLight}>{t("Get started with Google")}</Link>
+              <a href="/auth" className={styles.ctaLight}>{t("Get started with Google")}</a>
               {/* the 3D pitch is a static page served next to the app, so a plain link, not a router Link */}
               <a href="/thequietlens/" className={styles.ctaGhost}>{t("Watch the pitch")}</a>
             </div>
@@ -235,7 +241,7 @@ export function LandingPage() {
       <section className={styles.finale}>
         <div className={styles.finaleInner}>
           <h2>{t("Walk in prepared.")}</h2>
-          <Link to="/auth" className={styles.ctaAccent}>{t("Get started with Google")}</Link>
+          <a href="/auth" className={styles.ctaAccent}>{t("Get started with Google")}</a>
         </div>
       </section>
     </main>

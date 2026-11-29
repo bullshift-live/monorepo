@@ -14,6 +14,7 @@ import { replyScreen } from "../glasses-inbox/g2-reply-screen"
 import { handleReplyInput } from "../glasses-inbox/reply-input"
 
 import { useAccount } from "../account/context"
+import { useWorkspaceEvents } from "../account/workspace-events"
 import { serviceName, type Service, type Notification } from "../glasses-inbox/g2-replies"
 import { arrivalServices, arrivalWindow, type Arrival } from "../glasses-inbox/home-arrivals"
 
@@ -25,7 +26,8 @@ export function LensHome() {
   const { api } = useAccount()
   const glasses = useGlasses()
   const { meetings } = useWorkspace()
-  const [index, setIndex] = useState(0)
+  const events = useWorkspaceEvents()
+  const [selection, setSelection] = useState<{ id: string; index: number }>()
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const active = !pathname.endsWith("/live")
@@ -82,8 +84,11 @@ export function LensHome() {
     }
     refresh()
     window.addEventListener(preferenceEvent, refresh)
-    return () => {lifetime.abort(); window.removeEventListener(preferenceEvent,refresh)}
-  }, [api,streaming])
+    const unsubscribe = events.subscribe(changed => {
+      if (changed.has("notifications") || changed.has("all")) refresh()
+    })
+    return () => {unsubscribe(); lifetime.abort(); window.removeEventListener(preferenceEvent,refresh)}
+  }, [api, events, streaming])
   async function toggle() {
     if (saved === undefined || writing.current) return
     writing.current = true
@@ -129,7 +134,8 @@ export function LensHome() {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
   const labels = arrivalServices(activeArrivals, now, Math.max(0,now - rotationStart), reduced)
   const rows = today.map(meeting => meeting.time + "  " + meeting.title)
-  const selected = rows.length ? ((index % rows.length) + rows.length) % rows.length : 0
+  const selectionIndex = today.findIndex(meeting => meeting.id === selection?.id)
+  const selected = selectionIndex >= 0 ? selectionIndex : Math.max(0, Math.min(selection?.index ?? 0, today.length - 1))
   const start = Math.max(0, selected - 3)
   const lines = rows.slice(start, start + 4).map((label, row) =>
     fitLensLine((selected === row + start ? "> " : "") + label, 500))
@@ -187,8 +193,10 @@ export function LensHome() {
       if (input === "tap" || input === "double-tap") void navigate("/meetings")
       return
     }
-    if (input === "up") setIndex(selected - 1)
-    if (input === "down") setIndex(selected + 1)
+    if (rows.length && (input === "up" || input === "down")) {
+      const index = (selected + rows.length + (input === "up" ? -1 : 1)) % rows.length
+      setSelection({ id: today[index].id, index })
+    }
     if (input === "double-tap" || (!rows.length && input === "tap")) {
       setArrivals([])
       setMenuIndex(0)
@@ -205,7 +213,13 @@ export function LensHome() {
       if (id === "preferences") void toggle()
       else if ((id === "telegram" || id === "gmail") && services[id].connected) enterService(id)
     } else if (browsing && list === selectedService) replies.open(id)
-    else if (menu && today.some(meeting => meeting.id === id)) void navigate(`/meetings/${id}/live`)
+    else if (menu) {
+      const index = today.findIndex(meeting => meeting.id === id)
+      if (index >= 0) {
+        setSelection({ id, index })
+        void navigate(`/meetings/${id}/live`)
+      }
+    }
   })
   useEffect(() => {
     if (active && glasses) return glasses.listen({ selectRow: row => selectRow(row), input: input => handleInput(input) })

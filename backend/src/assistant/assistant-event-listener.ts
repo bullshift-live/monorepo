@@ -4,12 +4,13 @@ import { Client } from "pg";
 
 const sessionChannel = "assistant_session_events";
 const suggestionsChannel = "meeting_suggestion_events";
+const workspaceChannel = "workspace_events";
 const firstRetryMs = 500;
 
 @Injectable()
 export class AssistantEventListener implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(AssistantEventListener.name);
-  private readonly subscribers = new Map<string, Set<() => void>>();
+  private readonly subscribers = new Map<string, Set<(scope?: string) => void>>();
   private readonly shutdown = new AbortController();
   private listening?: Promise<void>;
 
@@ -21,9 +22,13 @@ export class AssistantEventListener implements OnModuleInit, OnModuleDestroy {
     return this.addSubscriber(suggestionsChannel, userId, wake);
   }
 
-  private addSubscriber(channel: string, id: string, wake: () => void) {
+  subscribeWorkspace(userId: string, wake: (scope?: string) => void) {
+    return this.addSubscriber(workspaceChannel, userId, wake);
+  }
+
+  private addSubscriber(channel: string, id: string, wake: (scope?: string) => void) {
     const key = channel + ":" + id;
-    const listeners = this.subscribers.get(key) ?? new Set<() => void>();
+    const listeners = this.subscribers.get(key) ?? new Set<(scope?: string) => void>();
     listeners.add(wake);
     this.subscribers.set(key, listeners);
     return () => {
@@ -58,11 +63,13 @@ export class AssistantEventListener implements OnModuleInit, OnModuleDestroy {
         client.once("end", disconnected);
         client.on("error", disconnected);
         client.on("notification", ({ channel: received, payload }) => {
-          if (payload) this.subscribers.get(received + ":" + payload)?.forEach(wake => wake());
+          if (!payload) return;
+          const [id, scope] = received === workspaceChannel ? payload.split(":") : [payload];
+          this.subscribers.get(received + ":" + id)?.forEach(wake => wake(scope));
         });
         await client.connect();
         if (signal.aborted) break;
-        await client.query("LISTEN assistant_session_events; LISTEN meeting_suggestion_events");
+        await client.query("LISTEN assistant_session_events; LISTEN meeting_suggestion_events; LISTEN workspace_events");
         if (signal.aborted) break;
         // PostgreSQL has committed LISTEN. Replay now covers commits missed during reconnection.
         for (const listeners of this.subscribers.values()) listeners.forEach(wake => wake());

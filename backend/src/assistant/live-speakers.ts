@@ -1,6 +1,7 @@
 import { collectGuestReferences, type GuestMatch, type GuestReference } from "./guest-references";
 import { cleanTranscript } from "../transcription/clean-transcript";
 import { observeStage, type StageOutcome } from "../common/metrics";
+import { untilAborted } from "../common/deadline";
 import { Logger } from "@nestjs/common";
 import { operationLogFields } from "../common/operation-context";
 import { NoSpeechRecognizedError, TranscriptionUnavailableError } from "../llm/openrouter.service";
@@ -9,7 +10,8 @@ import type { SpeakerAttributionService, SpeakerCalibration, SpeakerLabel, Speak
 import { wavFromPcm } from "./packet";
 import type { SessionGuest } from "./speaker-segments";
 
-export type SpokenSegment = Omit<SpeakerTurn, "embedding" | "wearer_reference"> & { transcript: string };
+export type SpokenSegment = Omit<SpeakerTurn, "embedding" | "wearer_reference" | "continues_previous" | "owner_continuation" | "context_conflict"> & { transcript: string };
+export type ScribeVoiceAnchor = Pick<SpeakerTurn, "start_ms" | "end_ms" | "speaker">;
 export type SpokenPacket = { transcript: string; speaker: SpeakerLabel; segments?: SpokenSegment[] };
 type SavedVector = { index: number; wearer_reference?:boolean; candidate?:string; guest_tag?: number; embedding: number[] };
 type EnrolledProfile = SpeakerCalibration & { enrollment?: { session_id: string; guest_tag?: number } };
@@ -63,8 +65,55 @@ function readSpeakerReferences(db: SqlExecutor, sessionId: string, modelId: stri
   ]);
 }
 
+function readOwnerAnchors(db: SqlExecutor, sessionId: string, modelId: string) {
+  return untilAborted(db.query<{ embedding: number[] }>(`
+      WITH current_session AS (
+        SELECT s.id,s.user_id,s.speaker_calibration,u.speaker_profiles->$2::text AS account_profile
+        FROM assistant_sessions s JOIN app_users u ON u.id=s.user_id WHERE s.id=$1::uuid
+      ), eligible_sessions AS (
+        SELECT id,0 AS priority FROM current_session
+        UNION ALL
+        SELECT prior.id,1 FROM current_session c CROSS JOIN LATERAL (
+          SELECT s.id FROM assistant_sessions s
+          WHERE s.user_id=c.user_id AND s.id<>c.id AND s.meeting_id IS NOT NULL
+            AND s.speaker_calibration->'model'=c.account_profile->'model'
+            AND s.speaker_calibration->'embedding'=c.account_profile->'embedding'
+            AND (NULLIF(c.speaker_calibration,'null'::jsonb) IS NULL OR (
+              c.speaker_calibration->'model'=c.account_profile->'model'
+              AND c.speaker_calibration->'embedding'=c.account_profile->'embedding'))
+          ORDER BY s.created_at DESC LIMIT 4
+        ) prior
+      ), recent AS (
+        SELECT s.id AS session_id,s.priority,t.request_id,t.embedding,t.created_at
+        FROM eligible_sessions s CROSS JOIN LATERAL (
+          SELECT t.request_id,t.embedding,t.created_at FROM assistant_turn_embeddings t
+          WHERE t.session_id=s.id AND t.model=$2 ORDER BY t.created_at DESC LIMIT 48
+        ) t
+      )
+      SELECT embedding FROM (
+        SELECT DISTINCT ON (t.session_id,t.request_id) v.sample->'embedding' AS embedding,t.created_at,t.priority
+        FROM recent t
+        JOIN LATERAL (
+          SELECT payload FROM assistant_events
+          WHERE session_id=t.session_id AND payload->>'request_id'=t.request_id AND payload->>'type'='transcript.final'
+          ORDER BY id DESC LIMIT 1
+        ) e ON true
+        CROSS JOIN LATERAL jsonb_array_elements(t.embedding) v(sample)
+        CROSS JOIN LATERAL (SELECT e.payload->'segments'->((v.sample->>'index')::int) AS segment) s
+        WHERE s.segment->>'speaker'='user'
+          AND (s.segment->>'end_ms')::int-(s.segment->>'start_ms')::int >= 1200
+        ORDER BY t.session_id,t.request_id,(s.segment->>'end_ms')::int-(s.segment->>'start_ms')::int DESC
+      ) samples ORDER BY priority,created_at DESC LIMIT 12`, [sessionId, modelId]), AbortSignal.timeout(600)).catch(() => undefined);
+}
+
+type OwnerRecognitionOptions = {
+  useOwnerAnchors?: boolean;
+  allowOwnerContextRecovery?: boolean;
+  onOwnerProfile?: (profile: unknown) => void;
+};
+
 export async function recognizeMeetingSpeakers(db: SqlExecutor, encoder: SpeakerAttributionService,
-  sessionId: string, audio: string, rate: number, calibration: unknown, signal: AbortSignal, ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, guestMatches?: GuestMatch) {
+  sessionId: string, audio: string, rate: number, calibration: unknown, signal: AbortSignal, ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, guestMatches?: GuestMatch, options?: OwnerRecognitionOptions) {
   if (signal.aborted) return [];
   const budget = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
   const modelId = encoder.modelId;
@@ -77,9 +126,10 @@ export async function recognizeMeetingSpeakers(db: SqlExecutor, encoder: Speaker
         SELECT v->'embedding' AS embedding FROM assistant_turn_embeddings t
         CROSS JOIN LATERAL jsonb_array_elements(t.embedding) v
         WHERE t.session_id=$1::uuid AND t.model=$2 AND v->>'wearer_reference'='true'
-        ORDER BY t.created_at DESC, t.request_id DESC LIMIT 1`, [sessionId,modelId]) : undefined]), cancelled]);
+        ORDER BY t.created_at DESC, t.request_id DESC LIMIT 1`, [sessionId,modelId]) : undefined,
+      options?.useOwnerAnchors ? readOwnerAnchors(db, sessionId, modelId) : undefined]), cancelled]);
     if (!data || budget.aborted) return [];
-    const [[owner, candidates, guests], recent] = data;
+    const [[owner, candidates, guests], recent, anchors] = data;
     const people = new Map(candidates.rows.map(p => [p.id, p]));
     const sessionGuests: SessionGuest[] = [];
     const enrolledAt = calibration && typeof calibration === "object" && "enrolled_at" in calibration && typeof calibration.enrolled_at === "string"
@@ -96,8 +146,12 @@ export async function recognizeMeetingSpeakers(db: SqlExecutor, encoder: Speaker
       }
     }
     const sessionProfile = calibration && typeof calibration === "object" && "model" in calibration && calibration.model === modelId;
-    return await encoder.analyzeTurns(audio, rate, sessionProfile ? calibration : owner.rows[0]?.profile,
-      candidates.rows, sessionGuests, budget, ranges, ownerLabels, recent?.rows[0]?.embedding, guestMatches);
+    const profile = sessionProfile ? calibration : owner.rows[0]?.profile;
+    options?.onOwnerProfile?.(profile);
+    return await encoder.analyzeTurns(audio, rate, profile, candidates.rows, sessionGuests, budget, ranges,
+      ownerLabels, recent?.rows[0]?.embedding, guestMatches,
+      options?.useOwnerAnchors ? anchors?.rows.map(row => row.embedding) ?? [] : undefined,
+      options?.allowOwnerContextRecovery);
   } finally {
     budget.removeEventListener("abort", cancelRead);
   }
@@ -164,7 +218,8 @@ export async function transcribePacket(audio: string, rate: number, analysis: Pr
 
 function attach(turns: SpeakerTurn[], texts: string[]) {
   const vectors: SavedVector[] = [];
-  const segments = turns.map(({ embedding, wearer_reference, ...segment }, index) => {
+  const segments = turns.map(({ embedding, wearer_reference, continues_previous: _continuesPrevious,
+    owner_continuation: _ownerContinuation, context_conflict: _contextConflict, ...segment }, index) => {
     if (embedding) vectors.push({ index, guest_tag: segment.guest_tag, ...(wearer_reference && {wearer_reference}), embedding });
     return { ...segment, transcript: texts[index] };
   });
@@ -186,6 +241,56 @@ function hasAudioSignal(pcm: Buffer) {
 
 const lexical = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export type TimedWord = { word: string; start: number; end: number; speaker: number };
+
+// The batch provider uses its own speaker IDs. Match them inside this request only.
+export function refineShortScribeSpeakers(segments: readonly SpokenSegment[], words: unknown, text: string,
+  seamMs: number, currentMs: number, anchor: ScribeVoiceAnchor, blocked: ReadonlySet<number | undefined> = new Set()) {
+  if (!Array.isArray(words)) return [];
+  const spoken = words.filter(word => word?.type !== "audio_event" &&
+    typeof word?.word === "string" && lexical(cleanTranscript(word.word)));
+  if (!spoken.length || lexical(cleanTranscript(text)) !== lexical(cleanTranscript(spoken.map(word=>word.word).join(" "))) ||
+      spoken.some((word,index)=>!Number.isFinite(word.start) || !Number.isFinite(word.end) ||
+        word.start < (spoken[index-1]?.start ?? 0) || word.end <= word.start ||
+        word.end * 1000 > seamMs + currentMs + 100)) return [];
+
+  const overlap = (segment: ScribeVoiceAnchor, word: {start:number;end:number}) =>
+    Math.max(0,Math.min(segment.end_ms,word.end*1000)-Math.max(segment.start_ms,word.start*1000));
+  const speakerId = (word: {speaker?:number}) => Number.isSafeInteger(word.speaker) && word.speaker! >= 0
+    ? word.speaker : undefined;
+  const coverage = new Map<number | undefined,number>();
+  const current: Array<{word:string;start:number;end:number;speaker?:number}> = [];
+  let coveredUntil=anchor.start_ms;
+  for (const word of spoken) {
+    if (word.start*1000 < seamMs && word.end*1000 > seamMs) return [];
+    if (word.start*1000 >= seamMs) {
+      current.push({...word,start:Math.max(0,word.start-seamMs/1000),end:word.end-seamMs/1000});
+      continue;
+    }
+    const start=Math.max(coveredUntil,word.start*1000);
+    const end=Math.min(anchor.end_ms,word.end*1000,seamMs);
+    if (end <= start) continue;
+    coveredUntil=end;
+    const id=speakerId(word);
+    coverage.set(id,(coverage.get(id) ?? 0)+end-start);
+  }
+  const anchorMs=[...coverage.values()].reduce((sum,value)=>sum+value,0);
+  const owner=[...coverage].find(([label,ms])=>label!==undefined && ms>=800 && anchorMs-ms<200)?.[0];
+  if (owner===undefined) return [];
+
+  const inSegment = (segment: SpokenSegment, word: {start:number;end:number}, margin = 0) => {
+    const midpoint=(word.start+word.end)*500;
+    return midpoint>=segment.start_ms-margin && midpoint<=segment.end_ms+margin;
+  };
+  if (segments.some(segment => (segment.speaker === "other" || segment.person_id || segment.guest_tag!==undefined ||
+      blocked.has(segment.packet_speaker)) && current.some(word => speakerId(word)===owner && inSegment(segment,word) &&
+        overlap(segment,word)>0))) return [];
+  return segments.flatMap((segment,index)=>{
+    if (segment.speaker!=="unknown" || segment.person_id || segment.guest_tag!==undefined) return [];
+    const reply=current.filter(word=>inSegment(segment,word,100) && overlap(segment,word)>0);
+    if (!reply.length || lexical(reply.map(word=>word.word).join(" "))!==lexical(segment.transcript)) return [];
+    return reply.every(word=>speakerId(word)===owner && overlap(segment,word)>=(word.end-word.start)*500) ? [index] : [];
+  });
+}
 
 export function confirmsShortOwner(segment: SpokenSegment, words: readonly TimedWord[], owner: number) {
   if (segment.speaker !== "unknown" || segment.guest_tag !== undefined || segment.person_id ||
@@ -301,8 +406,8 @@ export async function transcribeScribePacket(audio: string, rate: number, signal
   const texts: string[] = [];
   for (const word of words) {
     if (typeof word?.word !== "string" || !word.word.trim()) continue;
-    const label = word.speaker;
-    if (!Number.isSafeInteger(label) || label < 0 || !Number.isFinite(word.start) || !Number.isFinite(word.end)) return fallback();
+    const label = Number.isSafeInteger(word.speaker) && word.speaker >= 0 ? Number(word.speaker) : undefined;
+    if ((usedReference && label === undefined) || !Number.isFinite(word.start) || !Number.isFinite(word.end)) return fallback();
     const start = Math.round(word.start * 1000), end = Math.min(duration, Math.round(word.end * 1000));
     // Scribe can assign identical timestamps to a short word at a speaker boundary.
     if (start < 0 || end < start || start < (ranges.at(-1)?.start_ms ?? 0)) return fallback();
@@ -311,12 +416,12 @@ export async function transcribeScribePacket(audio: string, rate: number, signal
       previous.end_ms = Math.max(previous.end_ms, end);
       texts[texts.length - 1] += " " + word.word.trim();
     } else {
-      ranges.push({start_ms: start, end_ms: end, speaker: "unknown", packet_speaker: label});
+      ranges.push({start_ms:start,end_ms:end,speaker:"unknown", ...(label !== undefined && {packet_speaker:label})});
       texts.push(word.word.trim());
     }
   }
   // Keep the full transcript when the provider omits words or supplies incomplete timing.
-  if (!ranges.length || lexical(texts.join(" ")) !== lexical(text)) return fallback();
+  if (!ranges.some(range => range.packet_speaker !== undefined) || lexical(texts.join(" ")) !== lexical(text)) return fallback();
   for (let i = texts.length - 1; i >= 0; i--) {
     texts[i] = cleanTranscript(texts[i]);
     if (!texts[i]) {
@@ -325,6 +430,11 @@ export async function transcribeScribePacket(audio: string, rate: number, signal
     }
   }
   if (!texts.length) throw new NoSpeechRecognizedError("Speech not recognized");
+  for (let i = 1; i < ranges.length; i++) {
+    const pause = ranges[i].start_ms - ranges[i-1].end_ms;
+    if (pause >= 0 && pause <= 650 && ranges[i].packet_speaker !== undefined && ranges[i].packet_speaker === ranges[i-1].packet_speaker &&
+        /[,;:—–-]\s*$/u.test(texts[i-1]) && /^\p{Ll}/u.test(texts[i])) ranges[i].continues_previous = true;
+  }
   // Scribe occasionally merges two guests under one label. Verify sufficiently
   // long, separate turns independently instead of averaging the two voices.
   const seen = new Set<number>();

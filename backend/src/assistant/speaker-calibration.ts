@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { untilAborted } from "../common/deadline";
+import { amplifyQuietSpeech } from "../transcription/quiet-speech";
 import { SpeakerEmbeddingService } from "./speaker-embedding.service";
 import { appendSpeakerTurn, SpeakerMatcher } from "./speaker-segments";
 import type { SessionGuest, SpeakerTurn } from "./speaker-segments";
@@ -21,6 +23,19 @@ const SILENCE_MEAN_SQUARE = (32768 * 10 ** (-55 / 20)) ** 2;
 const OWNER_THRESHOLD = 0.65;
 const OTHER_THRESHOLD = 0.3;
 const INFERENCE_BUDGET_MS = 8000;
+const MAX_FRESH_TURN_PROBES = 6;
+const MIN_CONTINUATION_SPEECH_MS = 500;
+const MAX_CONTINUATION_DURATION_MS = 1100;
+const MAX_CONTINUATION_PAUSE_MS = 650;
+
+const MIN_REALTIME_OWNER_REFERENCE_MS = 1600;
+const MIN_NEW_REALTIME_GUEST_MS = 1600;
+const MIN_BORROWED_REPLY_SPEECH_MS = 300;
+const MAX_BORROWED_REPLY_MS = 750;
+const BORROWED_OWNER_AUDIO_MS = 520;
+
+type CurrentVoice = { embedding: number[]; full: boolean; voicedMs: number };
+
 
 export type SpeakerLabel = "user" | "other" | "unknown";
 export type SpeakerCalibration = { model: string; embedding: number[] };
@@ -35,8 +50,11 @@ export class SpeakerAttributionService {
   async analyzeTurns(audio: string, sampleRate: number, ownerProfile: unknown,
     candidates: Array<{ id: string; name: string; profile: unknown }>,
     knownGuests: SessionGuest[], signal?: AbortSignal,
-    ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, recentOwner?: number[], guestMatches?: GuestMatch): Promise<SpeakerTurn[]> {
-    const pcm = Buffer.from(audio, "base64");
+    ranges?: SpeakerTurn[], ownerLabels?: ReadonlySet<number>, recentOwner?: number[], guestMatches?: GuestMatch,
+    ownerAnchors?: readonly number[][], allowOwnerContextRecovery = false): Promise<SpeakerTurn[]> {
+    const source = Buffer.from(audio, "base64");
+    const verifyOwnerRanges = allowOwnerContextRecovery || ownerAnchors !== undefined;
+    const pcm = verifyOwnerRanges ? amplifyQuietSpeech(source,sampleRate) : source;
     const samples = Math.floor(pcm.length / 2);
     const duration = Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(samples * 1000 / sampleRate) : 0;
     const unknown: SpeakerTurn = { start_ms: 0, end_ms: duration, speaker: "unknown" };
@@ -55,15 +73,23 @@ export class SpeakerAttributionService {
       const samples = new Map<number, Buffer[]>();
       const identities = new Map<number, ReturnType<SpeakerMatcher["match"]>>();
       const seenGuests = new Set(knownGuests.map(guest=>guest.tag));
+      const verifyRanges = verifyOwnerRanges || ranges.some(range=>range.continues_previous);
+      const rangeCounts = new Map<number, number>();
+      const rangeAudio = new Map<number, {pcm:Buffer; start:number; end:number}>();
+      const currentVoices = new Map<number, CurrentVoice>();
+      const groupedVoices = new Map<number, CurrentVoice>();
       const offset = (ms: number) => Math.round(ms * sampleRate / 1000) * 2;
       // Exclude overlaps and bound each voice sample to five seconds of audio.
       let covered = 0;
       for (const [index, range] of ranges.entries()) {
-        const label = range.packet_speaker!;
+        const label = range.packet_speaker;
         const start = Math.max(range.start_ms, covered);
         const end = Math.min(range.end_ms, ranges[index + 1]?.start_ms ?? duration);
         covered = Math.max(covered, range.end_ms);
+        if (label === undefined) continue;
+        if (verifyRanges) rangeCounts.set(label, (rangeCounts.get(label) ?? 0) + 1);
         if (end <= start) continue;
+        if (verifyRanges) rangeAudio.set(index, {pcm:pcm.subarray(offset(start), offset(Math.min(end,start+5000))),start,end});
         const parts = samples.get(label) ?? [];
         const available = sampleRate * 10 - parts.reduce((n, part) => n + part.length, 0);
         if (available <= 0) continue;
@@ -77,23 +103,32 @@ export class SpeakerAttributionService {
         const rangePcm = Buffer.concat(parts);
         const guest = guestMatches?.get(label);
         const leveled = ownerLabels ? levelDiarizedSpeech(rangePcm) : rangePcm;
-        const corroborated = guest && guest.tag === undefined && speechFrames(leveled,sampleRate).offsets.length >= 10;
+        const activity = speechFrames(leveled,sampleRate);
+        const corroborated = guest && guest.tag === undefined && activity.offsets.length >= 10;
         const speech = corroborated
           ? speechSample(Buffer.concat([guest.pcm, leveled]),sampleRate)
-          : speechSample(leveled,sampleRate);
+          : voicedSample(leveled,activity);
         try {
           if (budget.aborted) { outcome = "timeout"; reason = "deadline"; break; }
           if (!speech) continue;
-          const embedding = normalize(await this.encoder.extract(speech, sampleRate, budget));
+          const embedding = normalize(await untilAborted(this.encoder.extract(speech, sampleRate, budget), budget));
           if (budget.aborted) { outcome = "timeout"; reason = "deadline"; break; }
           if (!embedding) { outcome = "error"; reason = "invalid_embedding"; continue; }
+          const voicedMs = activity.offsets.length * WINDOW_MS;
+          if (verifyRanges && rangeCounts.get(label) === 1 && !corroborated) currentVoices.set(label,{embedding,full:true,voicedMs});
+          if (allowOwnerContextRecovery && !corroborated) groupedVoices.set(label,{embedding,full:true,voicedMs});
           const evidence = ownerLabels?.has(label) ? "wearer_range" :
             corroborated && speech.length >= sampleRate*3 ? "repeated_voice" :
             ownerLabels && speech.length >= sampleRate*4 ? "separate_voice" : "unconstrained";
           // When reference matching is active, one poor rendition of an existing
           // guest must not allocate another number. A second packet can confirm it.
           const allowNewGuest = guestMatches === undefined || (!seenGuests.size && ownerLabels !== undefined) || evidence === "repeated_voice";
-          const identity = matcher.match(embedding,evidence,guest?.tag,allowNewGuest);
+          // A short, weak match may be the wearer. It can match an existing identity but cannot seed a guest.
+          const restrictGuestEnrollment = allowOwnerContextRecovery && voicedMs < MIN_NEW_REALTIME_GUEST_MS;
+          const known = restrictGuestEnrollment ? matcher.knownIdentity(embedding) : undefined;
+          const identity = restrictGuestEnrollment
+            ? known ? {...known,embedding} : {speaker:"unknown" as const}
+            : matcher.match(embedding,evidence,guest?.tag,allowNewGuest);
           identities.set(label, identity);
           if (identity.guest_tag) {
             reason = seenGuests.has(identity.guest_tag) ? "guest_reused" : "guest_created";
@@ -111,7 +146,167 @@ export class SpeakerAttributionService {
           this.logger.debug({event:"live_speaker_match", outcome, reason, duration_ms, ...operationLogFields()});
         }
       }
-      return ranges.map(range => ({...range, ...identities.get(range.packet_speaker!)}));
+      const turns = ranges.map(range => ({...range, ...identities.get(range.packet_speaker!)}));
+      if (!owner || !verifyRanges || budget.aborted) return turns;
+
+      const started = Date.now();
+      let failures = false;
+      let continuationCount = 0;
+      let recoveredOwnerCount = 0;
+      let remaining = MAX_FRESH_TURN_PROBES;
+      const fresh = new Map<number, CurrentVoice>();
+      const probeRange = async (index: number, minSpeechMs = MIN_CONTINUATION_SPEECH_MS, minSpeechRatio = .6) => {
+        const label = ranges[index].packet_speaker;
+        const cached = fresh.get(index) ?? (label === undefined ? undefined : currentVoices.get(label));
+        if (cached) return cached;
+        const audio = rangeAudio.get(index)?.pcm;
+        if (!audio || remaining <= 0 || budget.aborted) return;
+        const activity = speechFrames(audio, sampleRate);
+        const speech = voicedSample(audio, activity);
+        const voicedMs = activity.offsets.length * WINDOW_MS;
+        const short = !speech && !activity.clipped && voicedMs >= minSpeechMs &&
+          activity.offsets.length * activity.windowBytes >= audio.length * minSpeechRatio;
+        if (!speech && !short) return;
+        remaining--;
+        try {
+          const embedding = normalize(await untilAborted(this.encoder.extract(speech ?? audio,sampleRate,budget),budget));
+          if (!embedding) { failures = true; return; }
+          const result = {embedding,full:Boolean(speech),voicedMs};
+          fresh.set(index,result);
+          return result;
+        } catch {
+          failures = true;
+        }
+      };
+
+      const needsContinuationProbe = new Set<number>();
+      for (let i = 1; i < ranges.length; i++) {
+        if (!ranges[i].continues_previous) continue;
+        needsContinuationProbe.add(i - 1).add(i);
+      }
+      const recoveryCandidates: number[] = [];
+      for (const [index, range] of ranges.entries()) {
+        if (budget.aborted) break;
+        const label = range.packet_speaker;
+        if (label === undefined) continue;
+        const turn = turns[index];
+        const other = turn.person_id || (turn.guest_tag !== undefined && !matcher.isNewGuest(turn.guest_tag));
+        if (other) continue;
+        const repeated = (rangeCounts.get(label) ?? 0) > 1;
+        const independent = needsContinuationProbe.has(index) || (repeated && verifyOwnerRanges);
+        if (!independent && !ownerAnchors?.length) continue;
+        const voice = await probeRange(index);
+        if (!voice) {
+          // Provider IDs can combine speakers. Keep the grouped result only in the
+          // established reference path, which already split its repeated labels.
+          if (verifyOwnerRanges && repeated && turn.speaker === "user") turns[index] = range;
+          continue;
+        }
+        if (independent && voice.full) {
+          const match = matcher.match(voice.embedding,"unconstrained",undefined,false);
+          if (match.speaker === "user" || match.guest_tag !== undefined || match.person_id) {
+            turns[index] = {...range,...match};
+            continue;
+          }
+          if (matcher.disputesOwner(voice.embedding)) {
+            turns[index] = {...range,context_conflict:true};
+            continue;
+          }
+        }
+        if (allowOwnerContextRecovery && repeated && ownerAnchors?.length && voice.voicedMs >= MIN_REALTIME_OWNER_REFERENCE_MS) {
+          recoveryCandidates.push(index);
+        }
+        if ((turn.speaker !== "user" || repeated) && matcher.corroboratesOwner(voice.embedding,ownerAnchors ?? [],voice.full)) {
+          turns[index] = {...range,speaker:"user"};
+        } else if (repeated && verifyOwnerRanges && turn.speaker === "user") {
+          turns[index] = range;
+        }
+      }
+      if (recoveryCandidates.length && !budget.aborted) {
+        const conflictingLabels = new Set(turns.flatMap(turn => turn.context_conflict || turn.person_id || turn.guest_tag !== undefined
+          ? [turn.packet_speaker] : []));
+        for (const index of recoveryCandidates) {
+          const turn = turns[index];
+          const label = turn.packet_speaker;
+          const voice = fresh.get(index);
+          const grouped = label === undefined ? undefined : groupedVoices.get(label);
+          if (turn.speaker === "unknown" && voice && grouped && !conflictingLabels.has(label) &&
+              matcher.corroboratesOwnerWithPacket(voice.embedding,grouped.embedding,ownerAnchors ?? [])) {
+            turns[index] = {...turn,speaker:"user",owner_continuation:true};
+            recoveredOwnerCount++;
+          }
+        }
+      }
+
+      const resolved = turns.slice();
+      for (let i = 1; i < resolved.length && !budget.aborted; i++) {
+        const next = resolved[i], previous = resolved[i-1];
+        const pause = next.start_ms - previous.end_ms;
+        if (!next.continues_previous || pause < 0 || pause > MAX_CONTINUATION_PAUSE_MS) continue;
+        const [candidateIndex, adjacentIndex] = previous.speaker === "user" ? [i,i-1] : [i-1,i];
+        const candidate = resolved[candidateIndex];
+        if (resolved[adjacentIndex].speaker !== "user" || resolved[adjacentIndex].owner_continuation || candidate.speaker !== "unknown" ||
+            candidate.person_id || candidate.guest_tag !== undefined || candidate.context_conflict ||
+            candidate.end_ms - candidate.start_ms > MAX_CONTINUATION_DURATION_MS) continue;
+        const adjacent = await probeRange(adjacentIndex);
+        const core = adjacent && await probeRange(candidateIndex);
+        if (core && adjacent && matcher.corroboratesOwnerContinuation(core.embedding,adjacent.embedding)) {
+          turns[candidateIndex] = {...candidate,speaker:"user",owner_continuation:true};
+          continuationCount++;
+        }
+      }
+      if (allowOwnerContextRecovery) {
+        for (let i = 1; i < resolved.length && remaining > 0 && !budget.aborted; i++) {
+          const previous = resolved[i-1], next = resolved[i];
+          const pause = next.start_ms - previous.end_ms;
+          if (next.packet_speaker === undefined || next.packet_speaker !== previous.packet_speaker ||
+              pause < 0 || pause > MAX_CONTINUATION_PAUSE_MS) continue;
+          const ownerFirst = previous.speaker === "user";
+          const anchorIndex = ownerFirst ? i-1 : i, candidateIndex = ownerFirst ? i : i-1;
+          const anchor = resolved[anchorIndex], candidate = turns[candidateIndex];
+          if (anchor.speaker !== "user" || anchor.owner_continuation || !anchor.embedding ||
+              anchor.end_ms - anchor.start_ms < MIN_REALTIME_OWNER_REFERENCE_MS ||
+              candidate.speaker !== "unknown" || candidate.person_id || candidate.guest_tag !== undefined || candidate.context_conflict ||
+              candidate.end_ms - candidate.start_ms > MAX_BORROWED_REPLY_MS) continue;
+          const range = rangeAudio.get(candidateIndex);
+          const bounds = rangeAudio.get(anchorIndex);
+          const from = ownerFirst ? anchor.end_ms - BORROWED_OWNER_AUDIO_MS : anchor.start_ms;
+          if (!range || range.start !== candidate.start_ms || range.end !== candidate.end_ms || !bounds ||
+              from < bounds.start || from + BORROWED_OWNER_AUDIO_MS > bounds.end) continue;
+          const core = range.pcm;
+          const nearby = pcm.subarray(offset(from),offset(from + BORROWED_OWNER_AUDIO_MS));
+          const coreActivity = speechFrames(core,sampleRate), anchorActivity = speechFrames(nearby,sampleRate);
+          if (coreActivity.clipped || anchorActivity.clipped ||
+              coreActivity.offsets.length * WINDOW_MS < MIN_BORROWED_REPLY_SPEECH_MS ||
+              coreActivity.offsets.length * coreActivity.windowBytes < core.length * .75 ||
+              anchorActivity.offsets.length * anchorActivity.windowBytes < nearby.length * .75) continue;
+          const voice = await probeRange(candidateIndex,MIN_BORROWED_REPLY_SPEECH_MS,.75);
+          if (!voice || remaining <= 0 || budget.aborted) continue;
+          const known = matcher.knownIdentity(voice.embedding);
+          if ((known && known.speaker !== "user") || !matcher.corroboratesOwnerContinuation(voice.embedding,anchor.embedding)) continue;
+          remaining--;
+          try {
+            const joined = Buffer.concat(ownerFirst ? [nearby,core] : [core,nearby]);
+            const embedding = normalize(await untilAborted(this.encoder.extract(joined,sampleRate,budget),budget));
+            if (!embedding) failures = true;
+            else if (!budget.aborted && matcher.matchesOwner(embedding)) {
+              turns[candidateIndex] = {...candidate,speaker:"user",owner_continuation:true};
+              continuationCount++;
+            }
+          } catch {
+            failures = true;
+          }
+        }
+      }
+      if (remaining !== MAX_FRESH_TURN_PROBES) {
+        const duration_ms = Date.now() - started;
+        const outcome = budget.aborted ? "timeout" : failures ? "error" : "ok";
+        observeStage("live_speaker_match",outcome,duration_ms);
+        this.logger.debug({event:"live_speaker_match",outcome,reason:"fresh_turn",duration_ms,
+          probes:MAX_FRESH_TURN_PROBES - remaining,continuation_count:continuationCount,
+          ...(allowOwnerContextRecovery && {recovered_owner_count:recoveredOwnerCount}),...operationLogFields()});
+      }
+      return turns;
     }
     // Use contiguous windows of about one second and bound work for long packets.
     const windows = Math.max(1, Math.min(24, Math.floor(samples / sampleRate)));

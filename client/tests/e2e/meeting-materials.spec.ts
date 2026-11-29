@@ -81,7 +81,7 @@ for (const isNew of [true, false]) {
       expect(attempts).toEqual([attempts[0], attempts[0]])
     }
     expect(new Set(operations.map(attempts => attempts[0])).size).toBe(operations.length)
-    expect(ids).toEqual(["kb1"])
+    await expect.poll(() => ids).toEqual(["kb1"])
     expect(rows.map(row => row.id)).toEqual(["upload", "url", "drive"])
     await page.getByRole("button", { name: "Remove Pricing", exact: true }).click()
     await page.getByRole("button", { name: "Save materials" }).click()

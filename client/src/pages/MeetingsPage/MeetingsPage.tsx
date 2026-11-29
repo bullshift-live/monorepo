@@ -1,5 +1,4 @@
 import { useTranslation } from "react-i18next"
-import { useEffect } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { TelegramSuggestions } from "../../features/telegram/TelegramSuggestions"
 import { Page } from "../../components/Page/Page"
@@ -30,20 +29,7 @@ export function MeetingsPage() {
     }, { replace: true })
   }
   function setFilter(value: Filter) { updateParam("view", value === "Upcoming" ? "" : value) }
-  const { meetings, refresh } = useWorkspace()
-  useEffect(() => {
-    function update() {
-      if (document.visibilityState === "visible") void refresh().catch(() => {})
-    }
-    const interval = window.setInterval(update, 60_000)
-    document.addEventListener("visibilitychange", update)
-    window.addEventListener("focus", update)
-    return () => {
-      clearInterval(interval)
-      document.removeEventListener("visibilitychange", update)
-      window.removeEventListener("focus", update)
-    }
-  }, [refresh])
+  const { meetings } = useWorkspace()
   const today = dateKey()
   const todaysCalls = meetings.filter(meeting => meeting.date === today && meeting.status !== "Finished").length
   const unscheduled = meetings.filter(meeting => !meeting.date && meeting.status !== "Finished").length

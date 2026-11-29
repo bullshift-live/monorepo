@@ -23,7 +23,7 @@ export function reportSessionsPath(meetingId: string) {
   return `/api/meetings/${encodeURIComponent(meetingId)}/report/sessions`
 }
 
-export function useReportHistory(meetingId: string, reportVersion: string | undefined) {
+export function useReportHistory(meetingId: string, reportVersion: string | undefined, updatedAt?: string) {
   const { api } = useAccount()
   const [revision, refresh] = useState(0)
   const [history, setHistory] = useState<{ version: string; sessions?: RetainedSession[]; error?: string }>()
@@ -43,7 +43,7 @@ export function useReportHistory(meetingId: string, reportVersion: string | unde
     }
     void read().catch(reason => { if (!signal.aborted) setHistory({ version, error: errorMessage(reason) }) })
     return () => controller.abort()
-  }, [api, meetingId, reportVersion, revision])
+  }, [api, meetingId, reportVersion, updatedAt, revision])
   return { ...(history?.version === reportVersion ? history : undefined), reload: () => refresh(value => value + 1) }
 }
 

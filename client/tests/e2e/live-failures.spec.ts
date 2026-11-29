@@ -721,7 +721,9 @@ test("long Telegram messages can be read before choosing a reply", async ({page}
 test("voice setup displays the reading prompt and stops calibration after one minute", async ({page}) => {
   await mockMeeting(page,{deviceStatus:true})
   await mockAudioSocket(page)
-  await page.route("**/speaker-profile/reading-prompt", route=>route.fulfill({json:{text:"Read this test paragraph.",can_save_profile:true,has_profile:false}}))
+  await page.route("**/speaker-profile/reading-prompt?language=en", route=>route.fulfill({json:{
+    language:"en",text:"Read this test paragraph.",can_save_profile:true,has_profile:false,
+  }}))
   await page.route("**/speaker-calibration",route=>route.fulfill({json:{
     type:"speaker.calibrated",request_id:route.request().postDataJSON().request_id, saved_to_account:route.request().postDataJSON().save_to_account,
   }}))
@@ -737,6 +739,17 @@ test("voice setup displays the reading prompt and stops calibration after one mi
   await page.clock.fastForward(54000)
   await expect(page.getByRole("button",{name:"Record another sample"})).toBeEnabled()
   await expect(page.locator("html")).toHaveAttribute("data-mic","off")
+})
+
+test("the Russian interface requests a Russian voice sample with English conversation settings", async ({page}) => {
+  await mockMeeting(page,{deviceStatus:true})
+  await mockAudioSocket(page)
+  await page.addInitScript(() => localStorage.setItem("workspace.interface-language", "ru"))
+  await page.route("**/speaker-profile/reading-prompt?language=ru", route=>route.fulfill({json:{
+    language:"ru",text:"Текст для калибровки голоса.",can_save_profile:true,has_profile:false,
+  }}))
+  await page.goto("/#/meetings/test/live")
+  await expect(page.getByText("Текст для калибровки голоса.")).toHaveAttribute("lang", "ru")
 })
 
 test("Telegram shows preparation and switches unread cards without stopping recording", async ({page}) => {

@@ -348,3 +348,188 @@ test("a single unmatched diarized sample cannot allocate a second guest until co
   assert.deepEqual(matcher.match(voice,"separate_voice",undefined,false),{speaker:"other"});
   assert.equal(matcher.match(voice,"repeated_voice").guest_tag,2);
 });
+
+test("realtime keeps the owner's label on a corroborated continuation within the same sentence", async () => {
+  const unit = (...components: number[]) => {
+    const norm = Math.hypot(...components);
+    return Array.from(new Float32Array(192), (_, i) => (components[i] ?? 0) / norm);
+  };
+  const owner = unit(1);
+  const confirmed = unit(.82,.4,.4);
+  const compatible = unit(.31,.78,-.2,.48);
+  const incompatible = unit(.28,-.25,.2,1);
+  const speakers = service(async (pcm,rate,signal) => {
+    if(pcm.length * 500 / rate > 2200) return Float32Array.from(confirmed);
+    const toneVoice=(await extractTone(pcm,rate,signal))[0];
+    return Float32Array.from(toneVoice===1 ? confirmed : toneVoice===0 ? incompatible : compatible);
+  });
+  const profile = {model:MODEL_ID,embedding:owner};
+  const ranges=[
+    {start_ms:0,end_ms:900,speaker:"unknown" as const,packet_speaker:0},
+    {start_ms:1420,end_ms:3420,speaker:"unknown" as const,packet_speaker:0,continues_previous:true},
+  ];
+  const analyze=(first:number, data=ranges, guests: {tag:number;embedding:number[]}[]=[]) => {
+    const pcm=Buffer.concat([tone(first,8000,.9),Buffer.alloc(16640),tone(220,8000,2)]).toString("base64");
+    return speakers.analyzeTurns(pcm,SAMPLE_RATE,profile,[],guests,undefined,data,undefined,undefined,undefined,[]);
+  };
+  const joined=await analyze(365);
+  assert.deepEqual(joined.map(t=>t.speaker),["user","user"]);
+  assert.equal(joined[0].embedding,undefined);
+  assert.equal(joined[0].owner_continuation,true);
+  const separate=await analyze(365,[ranges[0],{...ranges[1],continues_previous:false}]);
+  assert.deepEqual(separate.map(t=>t.speaker),["unknown","user"]);
+  const changed=await analyze(500);
+  assert.notEqual(changed[0].speaker,"user");
+  const knownGuest=await analyze(365,ranges,[{tag:1,embedding:compatible}]);
+  assert.equal(knownGuest[0].guest_tag,1);
+});
+
+test("realtime can recognize a moderately similar voice when a corroborated owner is clearly closer than known guests", async () => {
+  const unit = (...components: number[]) => {
+    const norm = Math.hypot(...components);
+    return Array.from(new Float32Array(192), (_, i) => (components[i] ?? 0) / norm);
+  };
+  const wearer = unit(1);
+  const anchors = [unit(.72,.62,.25,.15),unit(.69,.65,.2,-.25)];
+  const candidate = unit(.43,.65,.2,.6);
+  const distinctGuest = {tag:1,embedding:unit(.08,0,0,0,1)};
+  const closeGuest = {tag:2,embedding:unit(.15,.64,.2,.7)};
+  const speakers = service(async () => Float32Array.from(candidate));
+  const profile = {model:MODEL_ID,embedding:wearer};
+  const pcm = tone(220,8000,1.28).toString("base64");
+  const ranges = [{start_ms:0,end_ms:1280,speaker:"unknown" as const,packet_speaker:0}];
+  const analyze = (guests: Array<typeof distinctGuest>) => speakers.analyzeTurns(
+    pcm,SAMPLE_RATE,profile,[],guests,undefined,ranges,undefined,undefined,undefined,anchors,
+  );
+  const [owner] = await analyze([distinctGuest]);
+  assert.equal(owner.speaker,"user");
+  assert.equal(owner.embedding,undefined);
+  const [uncertain] = await analyze([]);
+  assert.equal(uncertain.speaker,"unknown");
+  const [competing] = await analyze([distinctGuest,closeGuest]);
+  assert.notEqual(competing.speaker,"user");
+  const [replayed] = await speakers.analyzeTurns(pcm,SAMPLE_RATE,profile,[],[distinctGuest],undefined,ranges,undefined,
+    undefined,undefined,[anchors[0],anchors[0]]);
+  assert.equal(replayed.speaker,"unknown");
+  const [short] = await speakers.analyzeTurns(tone(220,8000,.62).toString("base64"),SAMPLE_RATE,profile,
+    [],[distinctGuest],undefined,[{...ranges[0],end_ms:620}],undefined,undefined,undefined,anchors);
+  assert.equal(short.speaker,"unknown");
+  const mostlySilence = Buffer.concat([tone(220,8000,.62),Buffer.alloc(SAMPLE_RATE*.66*2)]);
+  const [incomplete] = await speakers.analyzeTurns(mostlySilence.toString("base64"),SAMPLE_RATE,profile,
+    [],[distinctGuest],undefined,ranges,undefined,undefined,undefined,anchors);
+  assert.equal(incomplete.speaker,"unknown");
+});
+
+test("a confirmed owner sample corroborates a longer reply without promoting a nearby ambiguous voice", async () => {
+  const unit = (...components: number[]) => {
+    const norm = Math.hypot(...components);
+    return Array.from(new Float32Array(192), (_, index) => (components[index] ?? 0) / norm);
+  };
+  const profile = {model:MODEL_ID,embedding:unit(1)};
+  const anchor = unit(.72,.49,.49);
+  const long = unit(.46,.88,0);
+  const combined = unit(.50,.86,0);
+  const short = unit(.40,.40,-.65,.5);
+  const stranger = unit(.10,-.4,.3,.85);
+  const speakers = service(async (pcm,rate,signal) => {
+    const duration = pcm.length * 500 / rate;
+    if (duration > 2250) return Float32Array.from(combined);
+    if (duration > 1300) return Float32Array.from(long);
+    const toneVoice = (await extractTone(pcm,rate,signal))[0];
+    return Float32Array.from(toneVoice === 0 ? stranger : short);
+  });
+  const ranges = [
+    {start_ms:0,end_ms:480,speaker:"unknown" as const,packet_speaker:0},
+    {start_ms:1080,end_ms:3080,speaker:"unknown" as const,packet_speaker:0,continues_previous:true},
+  ];
+  const analyze = (frequency: number, ownerAnchors: number[][], guests = [{tag:1, embedding:stranger}]) => {
+    const pcm = Buffer.concat([tone(frequency,8000,.48),Buffer.alloc(19200),tone(220,8000,2)]);
+    return speakers.analyzeTurns(pcm.toString("base64"),SAMPLE_RATE,profile,[],guests,undefined,ranges,undefined,
+      undefined,undefined,ownerAnchors,true);
+  };
+
+  const matched = await analyze(220,[anchor]);
+  assert.deepEqual(matched.map(turn=>turn.speaker),["unknown","user"]);
+  assert.equal(matched[1].embedding,undefined);
+  assert.equal(matched[1].owner_continuation,true);
+  assert.notEqual((await analyze(500,[anchor]))[0].speaker,"user");
+  assert.ok((await analyze(220,[])).every(turn=>turn.speaker!=="user"));
+  assert.ok((await analyze(220,[anchor],[{tag:1,embedding:long}])).every(turn=>turn.speaker!=="user"));
+});
+
+test("realtime verifies an isolated short reply with a bounded piece of neighboring owner speech", async () => {
+  const owner = Array.from(vector(1));
+  const uncertain = vector(.52);
+  const incompatible = vector(.10);
+  incompatible[1] *= -1;
+  const direct = vector(.90);
+  let combinedCalls = 0;
+  const speakers = service(async (pcm, rate) => {
+    const duration = pcm.length * 500 / rate;
+    if (duration > 1400) return direct;
+    if (duration >= 800) {
+      combinedCalls++;
+      return direct;
+    }
+    const measured = (await extractTone(pcm,rate,AbortSignal.timeout(1000)))[0];
+    return measured === 0 ? incompatible : uncertain;
+  });
+  const profile = {model:MODEL_ID,embedding:owner};
+  const ranges = [
+    {start_ms:0,end_ms:1800,speaker:"unknown" as const,packet_speaker:0},
+    {start_ms:2380,end_ms:2800,speaker:"unknown" as const,packet_speaker:0},
+  ];
+  const analyze = (frequency: number, data = ranges, reverse = false, people: Parameters<SpeakerAttributionService["analyzeTurns"]>[3] = []) => {
+    const long = tone(220,7900,1.8), reply = tone(frequency,7900,.42), pause = Buffer.alloc(18560);
+    const pcm = Buffer.concat(reverse ? [reply,pause,long] : [long,pause,reply]);
+    return speakers.analyzeTurns(pcm.toString("base64"),SAMPLE_RATE,profile,people,[],undefined,data,undefined,
+      undefined,undefined,[],true);
+  };
+  const matched = await analyze(220);
+  assert.deepEqual(matched.map(turn=>turn.speaker),["user","user"]);
+  assert.equal(matched[1].embedding,undefined);
+  assert.equal(matched[1].owner_continuation,true);
+  assert.equal(combinedCalls,1);
+
+  const preceding = await analyze(220,[{...ranges[1],start_ms:0,end_ms:420},{...ranges[0],start_ms:1000,end_ms:2800}],true);
+  assert.deepEqual(preceding.map(turn=>turn.speaker),["user","user"]);
+  assert.equal(combinedCalls,2);
+  assert.equal((await analyze(510))[1].speaker,"unknown");
+  assert.equal((await analyze(220,[ranges[0],{...ranges[1],packet_speaker:1}]))[1].speaker,"unknown");
+  const guest = Array.from(vector(.1));
+  guest[1] = .75;
+  guest[2] = Math.sqrt(1 - .1 ** 2 - .75 ** 2);
+  const withRecognizedGuest = await analyze(220,ranges,false,[{id:"guest",name:"Гость",profile:{model:MODEL_ID,embedding:guest}}]);
+  assert.deepEqual(withRecognizedGuest.map(turn=>turn.speaker),["user","unknown"]);
+  assert.equal(combinedCalls,2);
+
+  const longerAnchor = Buffer.concat([tone(220,7900,5.2),Buffer.alloc(18560),tone(220,7900,.42)]);
+  const longerRanges = [
+    {...ranges[0],end_ms:5200},
+    {...ranges[1],start_ms:5780,end_ms:6200},
+  ];
+  const recovered = await speakers.analyzeTurns(longerAnchor.toString("base64"),SAMPLE_RATE,profile,[],[],undefined,
+    longerRanges,undefined,undefined,undefined,[],true);
+  assert.equal(recovered[1].speaker,"user");
+  assert.equal(combinedCalls,3);
+});
+
+test("a brief unfamiliar realtime turn cannot enroll a new guest", async () => {
+  const speakers = service();
+  const profile = await speakers.calibrate(tone(220,8000).toString("base64"),SAMPLE_RATE);
+  const recognize = async (duration:number, guests: {tag:number;embedding:number[]}[] = []) => {
+    const pcm = tone(510,8000,duration/1000);
+    const [turn] = await speakers.analyzeTurns(pcm.toString("base64"),SAMPLE_RATE,profile,[],guests,undefined,
+      [{start_ms:0,end_ms:duration,speaker:"unknown",packet_speaker:0}],undefined,undefined,undefined,[],true);
+    return turn;
+  };
+  const uncertain = await recognize(940);
+  assert.equal(uncertain.speaker,"unknown");
+  assert.equal(uncertain.guest_tag,undefined);
+  assert.equal(uncertain.embedding,undefined);
+  const guest = await recognize(1800);
+  assert.equal(guest.speaker,"other");
+  assert.equal(guest.guest_tag,1);
+  const returning = await recognize(940,[{tag:guest.guest_tag,embedding:guest.embedding!}]);
+  assert.equal(returning.guest_tag,guest.guest_tag);
+});

@@ -1,6 +1,8 @@
 services:
   client:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
     image: hacaton-e2e-client:local
     environment:
       VITE_GOOGLE_CALENDAR_CLIENT_ID: test-calendar-client.apps.googleusercontent.com

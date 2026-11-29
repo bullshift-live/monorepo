@@ -1,5 +1,5 @@
-const useDevProxy = import.meta.env?.DEV || import.meta.env?.MODE === "evenhub-local"
-const backendOrigin = useDevProxy ? undefined : import.meta.env?.VITE_BACKEND_ORIGIN as string | undefined
+const useSameOrigin = import.meta.env?.DEV || ["evenhub-local", "web"].includes(import.meta.env?.MODE)
+const backendOrigin = useSameOrigin ? undefined : import.meta.env?.VITE_BACKEND_ORIGIN as string | undefined
 
 export function apiPath(path: string): string {
   if (!path.startsWith("/api/")) throw new Error("Expected a backend API path")

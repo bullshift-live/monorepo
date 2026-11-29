@@ -142,7 +142,7 @@ test("shows retained lens hints with cited evidence and shares paged history wit
     if (endpoint === "/api/meetings") return route.fulfill({ json: [meeting] })
     if (endpoint === path) return route.fulfill({ json: { report_status: "ready", report } })
     if (endpoint.endsWith("/report/sessions")) return route.fulfill({ json: { sessions: [{ session_id: "call", created_at: "2026-11-25" }] } })
-    if (endpoint.endsWith("/events")) {
+    if (endpoint.startsWith(path + "/sessions/") && endpoint.endsWith("/events")) {
       const after = new URL(route.request().url()).searchParams.get("after")!
       eventReads.push(after)
       return route.fulfill({ json: after === "0" ? [...firstPage,

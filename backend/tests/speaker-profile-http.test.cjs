@@ -48,6 +48,19 @@ test("speaker profile uploads use owner scope, preserve neighboring model versio
       return { status: response.status, body: await response.json() };
     }
     const prompt = await request(self + "/reading-prompt", "GET", alice.access_token);
+    assert.equal(prompt.status, 200);
+    assert.equal(prompt.body.language, "ru");
+    assert.match(prompt.body.text, /^Прочитайте вслух/);
+    const english = await request(self + "/reading-prompt?language=en", "GET", alice.access_token);
+    assert.equal(english.status, 200);
+    assert.equal(english.body.language, "en");
+    assert.match(english.body.text, /^Read aloud at your usual pace\./);
+    assert.ok(english.body.text.length > 100);
+    assert.deepEqual(
+      { ...english.body, language: prompt.body.language, text: prompt.body.text },
+      prompt.body,
+    );
+    assert.deepEqual(await request(self + "/reading-prompt?language=ru", "GET", alice.access_token), prompt);
     assert.equal(prompt.body.max_seconds, 60);
     assert.ok(prompt.body.text.length > 100);
     assert.equal(prompt.body.has_profile, false);

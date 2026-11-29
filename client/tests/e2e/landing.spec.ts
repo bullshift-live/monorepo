@@ -4,7 +4,7 @@ test("visitors see the landing and reach sign-in from it", async ({ page }) => {
   await page.goto("/")
   await expect(page.getByRole("heading", { level: 1, name: "Know who you’re negotiating with." })).toBeVisible()
   await page.getByRole("link", { name: "Sign in", exact: true }).click()
-  await expect(page).toHaveURL(/#\/auth$/)
+  await expect(page).toHaveURL(url => url.pathname === "/auth")
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible()
 })
 

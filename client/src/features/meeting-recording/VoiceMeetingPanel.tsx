@@ -14,7 +14,7 @@ import { MeetingFeed } from "./MeetingFeed"
 import type { LiveSession } from "./use-live-session"
 
 export function VoiceMeetingPanel({ meeting, glasses, live }: { meeting: Meeting; glasses: Glasses; live: LiveSession }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { testAvailable,testBusy,testStatus,startTest, events, timeline, ready, error, reconnect, send, phase, ending, calibrating,
     calibration, accountSaved, busy, ended, message, clock, displayFailed, activate, recordCalibration, stopCalibration, endMeeting } = useMeetingCapture({ meeting, glasses, live })
   const { latestTurn } = timeline
@@ -23,7 +23,14 @@ export function VoiceMeetingPanel({ meeting, glasses, live }: { meeting: Meeting
   const feed = <MeetingFeed {...{ timeline, ready, ending, send, meeting }} />
   const instruction = t("Start once. Speech is sent automatically during pauses while the microphone stays on.")
   const endButton = <button className={styles.danger} type="button" disabled={busy || phase !== "idle"} onClick={() => void endMeeting()}>{t("End meeting")}</button>
-  const { value: prompt } = useApiResource<{text:string; has_profile?:boolean; can_save_profile?:boolean}>("/api/me/speaker-profile/reading-prompt")
+  const readingLanguage = i18n.resolvedLanguage === "ru" ? "ru" : "en"
+  const { value: prompt } = useApiResource<{
+    language?: "en" | "ru"
+    text: string
+    has_profile: boolean
+    can_save_profile: boolean
+  }>(`/api/me/speaker-profile/reading-prompt?language=${readingLanguage}`)
+  const readingText = (prompt?.language ?? "ru") === readingLanguage ? prompt?.text : undefined
   const [saveToAccount, setSaveToAccount] = useState(false)
   const [editProfile, setEditProfile] = useState(false)
   const hasProfile = accountSaved || prompt?.has_profile
@@ -32,7 +39,7 @@ export function VoiceMeetingPanel({ meeting, glasses, live }: { meeting: Meeting
     {hasProfile && <p>{t("Your voice profile is ready for future meetings.")}</p>}
     {hasProfile && !editProfile && !calibrating ? <button className={ui.button} type="button" onClick={() => { setSaveToAccount(false); setEditProfile(true) }}>{t("Record another sample")}</button> : <>
     <p>{t("Read aloud in your usual voice. You can stop early. Recording stops after one minute.")}</p>
-    <p>{prompt?.text || t("Tomorrow morning I will check the delivery time, call my colleague and confirm where we should meet.")}</p>
+    <p lang={readingLanguage}>{readingText || t("Tomorrow morning I will check the delivery time, call my colleague and confirm where we should meet.")}</p>
     {prompt?.can_save_profile && <label><input type="checkbox" checked={saveToAccount} disabled={calibrating || busy}
       onChange={event => setSaveToAccount(event.target.checked)} /> {t(hasProfile ? "Replace my saved voice profile" : "Save my voice for future meetings")}</label>}
     {calibrating && <p>{clock} / 01:00</p>}

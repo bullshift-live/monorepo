@@ -207,7 +207,7 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
       const context = briefingContext({ ...meeting, outputLanguage }, sources, materials, memory, notes, authorized);
       let output = "";
       for await (const event of this.model.complete(context.input, {
-        model: "", systemPrompt: briefingPrompt, conversation: [],
+        model: "", systemPrompt: briefingPrompt(outputLanguage), conversation: [],
       }, signal)) {
         if (event.event === "error") throw new Error("Briefing provider failed");
         if (event.event === "token" && typeof event.data.text === "string") output += event.data.text;

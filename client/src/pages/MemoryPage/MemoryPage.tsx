@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next"
 import { LoadingStatus } from "../../components/LoadingStatus/LoadingStatus"
 import { useAccount } from "../../features/account/context"
 import { useApiResource } from "../../features/account/use-api-resource"
+import { useWorkspaceRefresh } from "../../features/account/workspace-events"
+import { ApiError } from "../../features/account/request"
 import { useWorkspace } from "../../features/workspace/context"
 import { MemoryAnswer } from "./MemoryAnswer"
 import { memoryId, type ConversationData, type MemoryThread } from "./memory"
@@ -14,17 +16,13 @@ const threadsPath = "/api/memory/threads"
 type Delivery = { question: string; language: "ru" | "en"; request_id: string; person_id?: string }
 type ThreadProps = { id: string; threadId: string | null; personId: string | null; saved: (id: string) => void }
 
-function useOnResume(refresh: () => void) {
-  useEffect(() => {
-    const visible = () => { if (!document.hidden) refresh() }
-    const restored = (event: PageTransitionEvent) => { if (event.persisted) refresh() }
-    document.addEventListener("visibilitychange", visible)
-    window.addEventListener("pageshow", restored)
-    return () => {
-      document.removeEventListener("visibilitychange", visible)
-      window.removeEventListener("pageshow", restored)
-    }
-  }, [refresh])
+function mergeTurns(previous: ConversationData | undefined, current: ConversationData) {
+  if (!previous) return current
+  const oldTurns = new Map(previous.turns.map(turn => [turn.id, turn]))
+  return { ...current, turns: current.turns.map(turn => {
+    const old = oldTurns.get(turn.id)
+    return old && JSON.stringify(old) === JSON.stringify(turn) ? old : turn
+  }) }
 }
 
 function Conversation({ id, threadId, personId, saved }: ThreadProps) {
@@ -54,7 +52,6 @@ function Conversation({ id, threadId, personId, saved }: ThreadProps) {
   const reload = useCallback(() => {
     if (!threadId) return
     reading.current?.abort()
-    setData(undefined)
     setReadFailed(false)
     setRevision(n => n + 1)
   }, [threadId])
@@ -63,7 +60,9 @@ function Conversation({ id, threadId, personId, saved }: ThreadProps) {
     setCheckingId(id)
     setRevision(n => n + 1)
   }, [])
-  useOnResume(reload)
+  useWorkspaceRefresh(["memory", "knowledge", "integrations", "people", "people-data", "meetings", "meeting-data"], () => {
+    if (!active.current) reload()
+  })
   useEffect(() => {
     if (!threadId) return
     if (deliveredFirst.current && revision === 0) return
@@ -72,9 +71,13 @@ function Conversation({ id, threadId, personId, saved }: ThreadProps) {
     void api<ConversationData>(path, { signal: controller.signal }).then(current => {
       if (controller.signal.aborted) return
       setReadFailed(false)
-      setData(current)
+      setData(previous => mergeTurns(previous, current))
       setPending(delivery => current.turns.some(turn => turn.id === delivery?.request_id) ? undefined : delivery)
-    }).catch(() => { if (!controller.signal.aborted) setReadFailed(true) }).finally(() => {
+    }).catch(cause => {
+      if (controller.signal.aborted) return
+      if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) setData(undefined)
+      setReadFailed(true)
+    }).finally(() => {
       if (!controller.signal.aborted) setCheckingId(null)
     })
     return () => controller.abort()
@@ -100,14 +103,7 @@ function Conversation({ id, threadId, personId, saved }: ThreadProps) {
       setCheckingId(null)
       setReadFailed(false)
       if (!threadId) deliveredFirst.current = true
-      setData(previous => {
-        if (!previous) return response
-        const oldTurns = new Map(previous.turns.map(turn => [turn.id, turn]))
-        return { ...response, turns: response.turns.map(turn => {
-          const old = oldTurns.get(turn.id)
-          return old && JSON.stringify(old) === JSON.stringify(turn) ? old : turn
-        }) }
-      })
+      setData(previous => mergeTurns(previous, response))
       setPending(undefined)
       saved(response.thread.id)
     } catch {
@@ -130,7 +126,7 @@ function Conversation({ id, threadId, personId, saved }: ThreadProps) {
     }}>
       {scope && <p className={styles.scope}>{person ? <Link to={`/people/${encodeURIComponent(person.id)}`}>{person.name}</Link> : t("Contact unavailable")} · <Link to="/memory">{t("Search all memory")}</Link></p>}
       {scopeMismatch ? <p role="alert">{t("Chat unavailable for this contact.")}</p>
-        : readFailed ? <p role="alert">{t("Could not load chat.")} <button className={styles.recheck} onClick={reload}>{t("Retry")}</button></p>
+        : readFailed && !data ? <p role="alert">{t("Could not load chat.")} <button className={styles.recheck} onClick={reload}>{t("Retry")}</button></p>
         : threadId && !data ? <LoadingStatus>{t("Loading chat…")}</LoadingStatus>
         : !data && !pending ? <h1 className={styles.empty}>{label}</h1>
         : data?.turns.map(turn => <MemoryAnswer key={turn.id} turn={turn} retry={recheck} checking={checkingId === turn.id}/>)}
@@ -154,7 +150,6 @@ function Chats({ personId }: { personId: string | null }) {
   const [draftId, setDraftId] = useState(memoryId)
   if (threadId === draftId) setDraftId(memoryId())
   const recent = useApiResource<{ threads: MemoryThread[] }>(threadsPath + (personId ? "?person_id=" + encodeURIComponent(personId) : ""))
-  useOnResume(recent.reload)
   function pick(id: string | null, replace = false) {
     const next = new URLSearchParams(params)
     if (id) next.set("threadId", id)

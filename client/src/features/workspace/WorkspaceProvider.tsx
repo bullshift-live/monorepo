@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useAccount } from "../account/context"
+import { useWorkspaceRefresh } from "../account/workspace-events"
 import { mapMeeting, type ApiMeeting } from "../meetings/mapping"
 import { WorkspaceContext, type Person } from "./context"
 import type { Meeting } from "../meetings/model"
@@ -25,6 +26,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     load()
   }, [load])
+  useWorkspaceRefresh(["meetings", "people"], () => {
+    if (data) void refresh().catch(() => {})
+    else load()
+  })
   function retry() { setError(""); load() }
   return <WorkspaceContext.Provider value={{
     ready: Boolean(data), error, retry, people: data?.people ?? [], meetings: data?.meetings ?? [], refresh,

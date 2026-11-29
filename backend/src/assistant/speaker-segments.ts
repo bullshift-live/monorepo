@@ -11,6 +11,9 @@ export type SpeakerTurn = {
   packet_speaker?: number;
   embedding?: number[];
   wearer_reference?: boolean;
+  continues_previous?: boolean;
+  owner_continuation?: boolean;
+  context_conflict?: boolean;
 };
 
 type Identity = Pick<SpeakerTurn, "speaker" | "person_id" | "person_name" | "guest_tag">;
@@ -22,11 +25,25 @@ const GUEST_THRESHOLD = 0.7;
 const MIN_MARGIN = 0.12;
 const DISTINCT_VOICE_THRESHOLD = 0.3;
 const DISTINCT_DIARIZED_GUEST = 0.5;
+const CORROBORATED_OWNER_PROFILE_MIN = 0.45;
+const CORROBORATED_OWNER_ANCHOR_MIN = 0.5;
+const OWNER_CONTRAST_PROFILE_MIN = 0.4;
+const OWNER_CONTRAST_MARGIN = 0.2;
+const OWNER_CONTRAST_ANCHOR_MIN = 0.4;
+const OWNER_CONTRAST_PAIR_MIN = 0.48;
+const OWNER_ANCHOR_AGREEMENT_MIN = 0.6;
+const NEAR_DUPLICATE_SIMILARITY = 0.9995;
+
+function similarity(a: number[], b: number[]) {
+  return a.reduce((sum, value, i) => sum + value * b[i], 0);
+}
+
 type GuestEvidence = "unconstrained" | "wearer_range" | "separate_voice" | "repeated_voice";
 
 export class SpeakerMatcher {
   private references: Reference[] = [];
   private lastGuest = 0;
+  private readonly initialGuestLimit: number;
 
   constructor(private readonly owner: number[] | undefined, people: { id: string; name: string; embedding: number[] }[],
     guests: SessionGuest[], recentOwner?: number[]) {
@@ -60,6 +77,7 @@ export class SpeakerMatcher {
         }
       }
     }
+    this.initialGuestLimit = this.lastGuest;
   }
 
   private ownerSimilarity(embedding: number[]) {
@@ -89,8 +107,72 @@ export class SpeakerMatcher {
         (evidence === "repeated_voice" && !ref.identity.person_id) ? DISTINCT_DIARIZED_GUEST : DISTINCT_VOICE_THRESHOLD)) };
   }
 
+  disputesOwner(embedding: number[]) {
+    return this.owner?.length === embedding.length && this.ownerSimilarity(embedding) <= DISTINCT_VOICE_THRESHOLD;
+  }
+
+  knownIdentity(embedding: number[]) {
+    return this.compare(embedding).match?.identity;
+  }
+
   matchesOwner(embedding: number[]) {
-    return this.compare(embedding).match?.identity.speaker === "user";
+    return this.knownIdentity(embedding)?.speaker === "user";
+  }
+
+  isNewGuest(tag: number | undefined) {
+    return tag !== undefined && tag > this.initialGuestLimit;
+  }
+
+  corroboratesOwnerContinuation(embedding: number[], adjacent: number[]) {
+    const owner = this.owner;
+    if (!owner || owner.length !== embedding.length || adjacent.length !== embedding.length) return false;
+    const paired = similarity(embedding, adjacent);
+    return similarity(embedding, owner) >= .30 && similarity(adjacent, owner) >= .45 && paired >= .45 &&
+      !this.references.some(ref => ref.key !== "owner" && !this.isNewGuest(ref.identity.guest_tag) &&
+        ref.embedding.length === embedding.length && paired - similarity(embedding, ref.embedding) < MIN_MARGIN);
+  }
+
+  corroboratesOwnerWithPacket(embedding: number[], pooled: number[], anchors: readonly number[][]) {
+    const owner = this.owner;
+    if (!owner || embedding.length !== owner.length || pooled.length !== owner.length ||
+        similarity(embedding,owner) < .44 || similarity(pooled,owner) < .48 ||
+        similarity(embedding,pooled) < .85) return false;
+    const others = this.references.filter(ref => ref.key !== "owner" && !this.isNewGuest(ref.identity.guest_tag) &&
+      ref.embedding.length === owner.length);
+    if (!others.some(ref => similarity(owner,ref.embedding) <= DISTINCT_VOICE_THRESHOLD)) return false;
+    const strongestOther = (sample: number[]) => Math.max(...others.map(ref => similarity(sample,ref.embedding)));
+    const otherTurn = strongestOther(embedding), otherPacket = strongestOther(pooled);
+    return anchors.some(anchor => {
+      if (anchor.length !== owner.length || Math.abs(Math.hypot(...anchor) - 1) >= .001 ||
+          !this.matchesOwner(anchor)) return false;
+      const turnScore = similarity(embedding,anchor), packetScore = similarity(pooled,anchor);
+      return turnScore >= .50 && packetScore >= .52 && Math.max(turnScore,packetScore) < NEAR_DUPLICATE_SIMILARITY &&
+        turnScore - otherTurn >= .10 && packetScore - otherPacket >= .10;
+    });
+  }
+
+  corroboratesOwner(embedding: number[], anchors: readonly number[][], fullSpeech: boolean) {
+    const owner = this.owner;
+    if (!owner || owner.length !== embedding.length || anchors.length < 2) return false;
+    const score = similarity(embedding, owner);
+    const others = this.references.filter(ref => ref.key !== "owner" &&
+      !this.isNewGuest(ref.identity.guest_tag) && ref.embedding.length === embedding.length);
+    const margin = score - Math.max(...others.map(ref => similarity(embedding, ref.embedding)));
+    const direct = score >= CORROBORATED_OWNER_PROFILE_MIN && margin >= MIN_MARGIN;
+    const contrast = fullSpeech && score >= OWNER_CONTRAST_PROFILE_MIN && margin >= OWNER_CONTRAST_MARGIN &&
+      others.some(ref => similarity(ref.embedding, owner) <= DISTINCT_VOICE_THRESHOLD);
+    if (!direct && !contrast) return false;
+    const minimum = contrast ? OWNER_CONTRAST_ANCHOR_MIN : CORROBORATED_OWNER_ANCHOR_MIN;
+    const agreeing = anchors.filter(anchor => Array.isArray(anchor) && anchor.length === embedding.length &&
+      Math.abs(Math.hypot(...anchor) - 1) < .001 && similarity(anchor, owner) >= OWNER_THRESHOLD)
+      .map(anchor => ({anchor, score: similarity(anchor, embedding)})).filter(sample => sample.score >= minimum);
+    return agreeing.some((sample, index) => agreeing.slice(0, index).some(previous => {
+      const agreement = similarity(sample.anchor, previous.anchor);
+      if (agreement < OWNER_ANCHOR_AGREEMENT_MIN || agreement >= NEAR_DUPLICATE_SIMILARITY) return false;
+      const agreesWithBoth = Math.min(sample.score, previous.score) >= CORROBORATED_OWNER_ANCHOR_MIN;
+      const pairScore = (sample.score + previous.score) / Math.sqrt(2 + 2 * agreement);
+      return direct && agreesWithBoth || contrast && pairScore >= OWNER_CONTRAST_PAIR_MIN;
+    }));
   }
 
   match(embedding: number[], evidence: GuestEvidence = "unconstrained", referencedGuest?: number, allowNewGuest = true): Omit<SpeakerTurn, "start_ms" | "end_ms"> {

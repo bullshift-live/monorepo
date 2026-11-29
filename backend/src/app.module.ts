@@ -1,3 +1,4 @@
+import { WorkspaceEventsController } from "./workspace/workspace-events.controller";
 import { NotionModule } from "./notion/notion.module";
 import { GlassesPreferencesModule } from "./notifications/glasses-preferences.module";
 import { Module } from "@nestjs/common";
@@ -13,5 +14,5 @@ import { McpModule } from "./mcp/mcp.module";
 
 import { MemoryModule } from "./memory/memory.module";
 
-@Module({ imports: [NotionModule, GlassesPreferencesModule, MemoryModule, AppConfigModule, AuthModule, GoogleModule, McpModule, DevicesModule, MeetingsModule, VoiceModule, RealtimeModule, TelegramModule] })
+@Module({ controllers: [WorkspaceEventsController], imports: [NotionModule, GlassesPreferencesModule, MemoryModule, AppConfigModule, AuthModule, GoogleModule, McpModule, DevicesModule, MeetingsModule, VoiceModule, RealtimeModule, TelegramModule] })
 export class AppModule {}

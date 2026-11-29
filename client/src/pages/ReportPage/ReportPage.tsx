@@ -35,15 +35,18 @@ const assessmentLabels: Record<string, string> = {
   achieved: "Achieved", partially_achieved: "Partially achieved", not_achieved: "Not achieved",
 }
 
-function Review({ report, meeting, confirmed, reload, history }: { history: ReportHistory; report: Report; meeting: Meeting; confirmed: boolean; reload: () => void }) {
+function Review({ report, meeting, confirmed, reload, commit, history }: { history: ReportHistory; report: Report; meeting: Meeting; confirmed: boolean; reload: () => void; commit: (job: Job) => void }) {
   const { t } = useTranslation()
   const { api } = useAccount()
   const { refresh } = useWorkspace()
   const base = `/api/meetings/${meeting.id}`
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState("")
-  const [summary, setSummary] = useState(report.summary)
-  const [followUp, setFollowUp] = useState(report.follow_up_draft)
+  const [summaryEdit, setSummary] = useState<string>()
+  const [followUpEdit, setFollowUp] = useState<string>()
+  const summary = summaryEdit ?? report.summary
+  const followUp = followUpEdit ?? report.follow_up_draft
+  const [goalEdits, setGoalEdits] = useState<Record<string, string>>({})
   const [editedRows, setRows] = useState<Commitment[] | null>(null)
   const rows = editedRows?.map(row => {
     const ref = row.speaker_ref
@@ -64,7 +67,7 @@ function Review({ report, meeting, confirmed, reload, history }: { history: Repo
     setSaving(true)
     setNotice("")
     try {
-      await api(base + "/report", { method: "PATCH", body: JSON.stringify({
+      const saved = await api<Job>(base + "/report", { method: "PATCH", body: JSON.stringify({
         summary: fields.get("summary"), follow_up_draft: followUp, confirm,
         commitments: rows.map(row => row.speaker_ref ? { ...row, expected_who: row.who } : row),
         goal_statuses: report.goal_statuses.flatMap(({ goal_id }) => {
@@ -72,9 +75,15 @@ function Review({ report, meeting, confirmed, reload, history }: { history: Repo
           return status ? [{ goal_id, status }] : []
         }),
       }) })
+      if (saved?.report) {
+        commit(saved)
+        setSummary(undefined)
+        setFollowUp(undefined)
+        setGoalEdits({})
+      }
       setRows(current => current === editedRows ? null : current)
       setNotice(confirm ? t("Report confirmed.") : t("Changes saved."))
-      reload()
+      if (!saved?.report) reload()
       void refresh().catch(() => {})
     } catch (cause) {
       setNotice(errorMessage(cause))
@@ -153,7 +162,11 @@ function Review({ report, meeting, confirmed, reload, history }: { history: Repo
         <strong>{meeting.goals[meeting.goalIds?.indexOf(goal.goal_id) ?? index] || t("Goal")}</strong>
         <span>{t("Assistant assessment")} · {t(assessmentLabels[goal.status] ?? "Unreviewed")}</span>
         <label className={ui.field}>{t("Your goal status")}
-          <select className={ui.control} name={goal.goal_id} defaultValue={goal.manual_status ?? ""}>
+          <select className={ui.control} name={goal.goal_id} value={goalEdits[goal.goal_id] ?? goal.manual_status ?? ""}
+            onChange={event => {
+              const status = event.target.value
+              setGoalEdits(current => ({ ...current, [goal.goal_id]: status }))
+            }}>
             <option value="">{t("Unreviewed")}</option><option value="open">{t("Open")}</option><option value="in_progress">{t("In progress")}</option><option value="achieved">{t("Achieved")}</option>
           </select>
         </label>
@@ -169,8 +182,8 @@ function MeetingReport({ meeting }: { meeting: Meeting }) {
   const { t, i18n } = useTranslation()
   const { api } = useAccount()
   const path = `/api/meetings/${meeting.id}/report`
-  const { value: job, error, reload } = useApiResource<Job>(path, processing)
-  const history = useReportHistory(meeting.id, !error && job?.report_status === "ready" && job.report ? job.confirmed_at || "review" : undefined)
+  const { value: job, error, reload, commit } = useApiResource<Job>(path, processing)
+  const history = useReportHistory(meeting.id, !error && job?.report_status === "ready" && job.report ? job.confirmed_at || "review" : undefined, job?.updated_at)
   const [retrying, setRetrying] = useState(false)
   const [failure, setFailure] = useState("")
   async function retry() {
@@ -196,7 +209,7 @@ function MeetingReport({ meeting }: { meeting: Meeting }) {
     {job?.report_status === "processing" && <><LoadingStatus>{t("Preparing the report…")}</LoadingStatus><p>{t("Speaker review is available after generation.")}</p></>}
     {job?.report_status === "failed" && <p role="alert">{failure || displayError(job.error, "Could not generate the report.")} <button className={ui.button} disabled={retrying} onClick={() => void retry()}>{t("Retry report")}</button></p>}
     {!error && job?.report && <div className={styles.stack}>
-      <Review history={history} report={job.report} meeting={meeting} confirmed={Boolean(job.confirmed_at)} reload={reload} />
+      <Review history={history} report={job.report} meeting={meeting} confirmed={Boolean(job.confirmed_at)} reload={reload} commit={saved => commit(() => saved)} />
       {job.report.participant_observations ? <section className={ui.stack}>
         <h2 className={ui.subheading}>{t("Participant observations")}</h2>
         {!job.report.participant_observations.length && <p>{t("No participant observations suggested.")}</p>}

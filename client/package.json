@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "pnpm run typecheck && vite build",
+    "build:web": "pnpm run typecheck && vite build --mode web && node scripts/prerender-web.mjs",
     "preview": "vite preview",
     "pack": "npm run build && evenhub pack app.json dist --sdk-ver 0.0.16",
     "simulate": "node scripts/simulator.mjs",
