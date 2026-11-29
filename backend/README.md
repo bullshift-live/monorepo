@@ -1,43 +1,43 @@
-# Голосовой ассистент для Telegram
+# Bullshift backend
 
-Сервер на **NestJS** предоставляет HTTP API и WebSocket для очков, Telegram Mini App и других отдельно поставляемых клиентов. Клиент отправляет аудиофреймы с микрофона через WebSocket. В основном режиме `AUDIO_BACKEND=openrouter` backend собирает реплику в WAV, распознаёт её через OpenRouter STT (`OPENROUTER_STT_MODEL`, по умолчанию `elevenlabs/scribe-v2`), затем отправляет транскрипт текстовой модели `OPENROUTER_MODEL` для ответа с историей диалога. Текст ответа приходит токенами по тому же WebSocket. TTS и RAG не используются. Локальный Whisper сохранён как опциональный режим `AUDIO_BACKEND=whisper`. API-ключ OpenRouter хранится только на сервере.
+The **NestJS** server provides an HTTP API and WebSocket connections for Even G2, the Telegram Mini App, and other independently deployed clients. Clients send microphone frames over WebSocket. With `AUDIO_BACKEND=openrouter`, the backend assembles a WAV turn, transcribes it using OpenRouter STT (`OPENROUTER_STT_MODEL`, default `elevenlabs/scribe-v2`), and passes the transcript and conversation history to the text model set by `OPENROUTER_MODEL`. The voice diagnostics stream response tokens over the same socket. Local Whisper is available with `AUDIO_BACKEND=whisper`. The OpenRouter API key stays on the server.
 
-## Ветки и демостенд
+## Branches and demo environment
 
-Локальное демо использует ветку `dev` обоих репозиториев. Для новой задачи создайте отдельную ветку от актуальной `dev` и направьте pull request в `dev`. Запускайте общий стенд командой `make up` из каталога `client/`, когда оба checkout переключены на `dev`.
+The local demo uses the `dev` branch of both repositories. Start each task from the latest `dev` and open a pull request against `dev`. With both checkouts on `dev`, run `make up` from `client/` to start the shared environment.
 
-## Архитектура
+## Architecture
 
-- `src/config/` — проверка и доступ к переменным окружения;
-- `src/transcription/` — экспортируемый `WhisperService` для файловой транскрибации и realtime-клиент Whisper;
-- `src/llm/` — `OpenRouterService`: STT через OpenRouter Transcriptions API, потоковая генерация текста и выбор функций через tool calling;
-- `src/agent/` — `AgentService` оркестрирует команду и инструменты, `ToolRegistry` хранит подключённые функции;
-- `src/voice/` — экспортируемый `VoiceService` объединяет транскрибацию и работу агента, не зависит от HTTP/WebSocket типов;
-- `src/realtime/` — `realtime.gateway.ts` принимает WebSocket upgrade; `direct-audio-session.ts` собирает аудиореплики для прямого вызова модели; `realtime-session.ts` и `turn-responder.ts` обслуживают режим Whisper;
-- `src/telegram/` — MTProto клиент, авторизация аккаунта и Telegram-инструменты;
-- `tests/` — тесты HTTP пайплайна и live WebSocket обмена.
+- `src/config/` validates environment variables and exposes configuration.
+- `src/transcription/` exports `WhisperService` for file transcription and provides a real-time Whisper client.
+- `src/llm/` provides `OpenRouterService` for transcription, streamed text generation, and tool selection.
+- `src/agent/` contains `AgentService`, which orchestrates commands and tools, and `ToolRegistry`, which stores registered functions.
+- `src/voice/` exports `VoiceService`, which combines transcription and agent execution independently of HTTP and WebSocket types.
+- `src/realtime/` handles WebSocket upgrades in `realtime.gateway.ts`. `direct-audio-session.ts` assembles audio turns for the direct model path. `realtime-session.ts` and `turn-responder.ts` handle Whisper mode.
+- `src/telegram/` contains the MTProto client, account authorization, and Telegram tools.
+- `tests/` covers the HTTP pipeline and live WebSocket exchange.
 
-## Запуск через Docker Compose
+## Run with Docker Compose
 
-Нужны Docker Compose и ключ OpenRouter.
+You need Docker Compose and an OpenRouter key.
 
 ```sh
 cp .env.example .env
 ```
 
-Добавьте `OPENROUTER_API_KEY` в `.env`, затем запустите:
+Add `OPENROUTER_API_KEY` to `.env` and start the stack.
 
 ```sh
 docker compose up --build
 ```
 
-Проверьте запуск командой `curl --fail http://localhost:8000/api/health`. В `.env.example` выбран `AUDIO_BACKEND=openrouter`: запускается только backend, локальный контейнер Whisper не требуется. Укажите действующий ключ **OpenRouter**, URL `https://openrouter.ai/api/v1`, STT-модель (`OPENROUTER_STT_MODEL`, по умолчанию `elevenlabs/scribe-v2`) и текстовую модель в `OPENROUTER_MODEL`. Ключ другого шлюза, включая AtmoRouter, для этого URL не подходит.
+Check startup with `curl --fail http://localhost:8000/api/health`. The example selects `AUDIO_BACKEND=openrouter`, so the API runs without the optional local Whisper container. Supply a valid **OpenRouter** key for `https://openrouter.ai/api/v1`. Set the speech model in `OPENROUTER_STT_MODEL` (default `elevenlabs/scribe-v2`) and the text model in `OPENROUTER_MODEL`. A key issued by another gateway, including AtmoRouter, will not work with that URL.
 
-Для локального STT задайте `AUDIO_BACKEND=whisper` и запустите `docker compose --profile whisper up --build`. Whisper работает в контейнере Speaches на CPU; модель хранится в volume `whisper-models`. Первый запрос может занять больше времени из-за загрузки модели.
+For local transcription, set `AUDIO_BACKEND=whisper` and run `docker compose --profile whisper up --build`. Whisper runs on CPU in the Speaches container and stores the model in the `whisper-models` volume. The first request can take longer while the model loads.
 
-Образ Whisper собирается из `docker/speaches` на закреплённом CPU-образе. В нём исправлена гонка VAD: завершённый буфер заменяется до обработки следующего аудиофрейма, чтобы одна фраза не отправлялась на транскрибацию дважды. Также исправлена проверка `prefix_padding_ms=0`, чтобы настройки VAD и запрет генерации ответа внутри Speaches применялись корректно, и включено автоопределение языка. `LOOPBACK_HOST_URL` нужен Speaches для внутренних запросов транскрибации. При обновлении базового образа скрипт проверяет ожидаемый исходный код и останавливает сборку при несовпадении.
+The Whisper image uses a pinned CPU base image in `docker/speaches`. Its VAD patch replaces a completed buffer before processing the next audio frame so a turn cannot be submitted twice. It also handles `prefix_padding_ms=0` correctly, applies VAD settings, prevents Speaches from generating its own response, and enables automatic language detection. Speaches uses `LOOPBACK_HOST_URL` for internal transcription requests. The build stops if the base image source no longer matches what the patch expects.
 
-В `.env` можно изменить:
+Common settings in `.env` include the following.
 
 ```dotenv
 OPENROUTER_API_KEY=...
@@ -51,30 +51,30 @@ TELEGRAM_API_HASH=...
 TELEGRAM_SESSION_ENCRYPTION_KEY=...
 ```
 
-Для предложений о встречах из Telegram Business модель задаётся отдельно в `TELEGRAM_INVITATION_MODEL`. В примере окружения выбран `anthropic/claude-haiku-5.5`; настройки окна диалога и тайм-аута находятся рядом в блоке `TELEGRAM_INVITATION_*` файла `.env`. Для обработки локальными правилами задайте `TELEGRAM_INVITATION_MODE=rules`. [Распознавание и API предложений](docs/backend-foundation-api.md#выбор-встречи-и-участников)
+Telegram Business meeting suggestions use `TELEGRAM_INVITATION_MODEL`. The example selects `anthropic/claude-haiku-5.5`. Configure the dialogue window and timeout in the same `TELEGRAM_INVITATION_*` block. Set `TELEGRAM_INVITATION_MODE=rules` to classify with local rules. [Invitation detection and API](docs/backend-foundation-api.md#выбор-встречи-и-участников)
 
-Для Telegram добавьте `TELEGRAM_API_ID` и `TELEGRAM_API_HASH` из Telegram API settings. Сгенерируйте ключ шифрования сессий командой `openssl rand -base64 32` и добавьте его как `TELEGRAM_SESSION_ENCRYPTION_KEY`; сохраните ключ и не меняйте его, иначе существующие сессии нельзя будет расшифровать. PostgreSQL хранит несколько сессий; Telegram StringSession шифруется AES-256-GCM, клиент получает отдельный bearer-токен на 30 дней. Клиентский контракт авторизации, WebSocket и ручных Telegram-запросов находится в [`docs/client-api.md`](docs/client-api.md).
+For Telegram, set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` from Telegram API settings. Generate a session encryption key with `openssl rand -base64 32` and assign it to `TELEGRAM_SESSION_ENCRYPTION_KEY`. Keep it stable so the backend can decrypt existing sessions. PostgreSQL stores multiple sessions. The Telegram StringSession uses AES-256-GCM encryption, and the client receives a separate Bearer token valid for 30 days. [Client authentication, WebSocket, and Telegram API](docs/client-api.md)
 
-Исходящие запросы к Telegram Bot API и MTProto проходят через общую очередь допуска. Общий лимит для всех реплик — один слот каждые 50 мс (20 запросов/с). Короткий запрос через `TelegramApiAdmission` получает слот или время до следующей попытки. Таймер работает в Node.js и на время ожидания освобождает соединение с PostgreSQL. Доставку фоновых задач чтения диалогов и контактов определяет `TelegramReadQueue`; сейчас его реализует `TelegramSessionStore`. При подключении брокера адаптер должен сохранять защиту от повторной постановки, повторную доставку при сбое и проверку актуальности подтверждения воркера. Сетевые ответы могут приходить параллельно. Локальные ожидающие вызовы существуют до остановки процесса, а повтор фоновых задач после перезапуска обеспечивают их очереди в БД.
+Telegram Bot API and MTProto requests share an admission queue. Across replicas, the queue grants one slot every 50 ms (20 requests per second). `TelegramApiAdmission` returns a slot or the time until the next attempt. A Node.js timer releases the PostgreSQL connection while waiting. `TelegramReadQueue` defines background delivery for dialog and contact reads, currently implemented by `TelegramSessionStore`. A broker adapter must preserve duplicate suppression, retry delivery after failure, and validate that a worker's acknowledgment is current. Network responses can arrive in parallel. In-process waiters end when the process stops, and database queues restore background work after a restart.
 
-`OPENROUTER_BASE_URL` можно поменять на совместимый API. В режиме `openrouter` шлюз должен поддерживать `POST /audio/transcriptions` и текстовый Chat Completions API. Для GPU в режиме локального Whisper настройте Speaches под своё CUDA окружение.
+You can point `OPENROUTER_BASE_URL` at a compatible API. In `openrouter` mode, the gateway must support `POST /audio/transcriptions` and the text Chat Completions API. For GPU-based local Whisper, configure Speaches for your CUDA environment.
 
-## Локальный запуск NestJS
+## Run NestJS locally
 
-Нужен Node.js 20+ и Docker Compose для PostgreSQL. Создайте `.env` из `.env.example`, задайте `OPENROUTER_API_KEY` и секрет `POSTGRES_PASSWORD` (синхронизируйте его с `DATABASE_URL` и `DATABASE_URL_DOCKER`), затем установите зависимости:
+You need Node.js 20 or later and Docker Compose for PostgreSQL. Create `.env` from `.env.example`, set `OPENROUTER_API_KEY` and `POSTGRES_PASSWORD`, and make sure the password matches `DATABASE_URL` and `DATABASE_URL_DOCKER`. Install the dependencies.
 
 ```sh
 test -f .env || cp .env.example .env
 npm ci
 ```
 
-Запустите NestJS в watch-режиме одной командой:
+Start NestJS in watch mode.
 
 ```sh
 npm run dev:local
 ```
 
-Проверьте запуск командой `curl --fail http://localhost:8000/api/health`. Скрипт поднимает PostgreSQL, применяет миграции и запускает NestJS. При `AUDIO_BACKEND=whisper` он также запускает Whisper в Docker. Для локального Whisper используется `WHISPER_BASE_URL=http://127.0.0.1:8001/v1`. Остановите NestJS через `Ctrl+C`; контейнер Whisper, если он запускался, можно остановить отдельно:
+Check startup with `curl --fail http://localhost:8000/api/health`. The script starts PostgreSQL, applies migrations, and launches NestJS. With `AUDIO_BACKEND=whisper`, it also starts Whisper in Docker. The local endpoint is `WHISPER_BASE_URL=http://127.0.0.1:8001/v1`. Stop NestJS with `Ctrl+C`. To stop the supporting services, including Whisper if started, run the following command.
 
 ```sh
 npm run dev:stop
@@ -82,9 +82,9 @@ npm run dev:stop
 
 ## API
 
-### Проверка встречи
+### Meeting smoke test
 
-После запуска локального сервера выполните команды в другом терминале из корня проекта.
+After starting the local server, run these commands in a second terminal from the backend root.
 
 ```sh
 curl --fail http://localhost:8000/api/health
@@ -92,25 +92,23 @@ npm run build
 npm run smoke:meeting -- --local --next-hint
 ```
 
-Сценарий создаёт временный аккаунт в локальной PostgreSQL, отправляет текст во встречу и запрашивает подсказку по WebSocket. Для генерации нужен действующий ключ OpenRouter. Чтобы проверить голос, передайте короткую запись PCM16 mono и её частоту, например `npm run smoke:meeting -- --local --pcm speech.pcm --sample-rate 16000 --next-hint`. Сценарий удаляет свои тестовые данные при завершении. [Параметры и проверки стенда](docs/backend-operations.md)
+The script creates a temporary account in local PostgreSQL, sends text to the meeting, and requests a hint through WebSocket. Generation requires a valid OpenRouter key. To exercise voice, pass a short PCM16 mono recording and its sample rate with `npm run smoke:meeting -- --local --pcm speech.pcm --sample-rate 16000 --next-hint`. The script removes its test data when it exits. [Environment settings and checks](docs/backend-operations.md)
 
-Новый путь для SDK — `/api/assistant/live`: `session.start` → `input_audio_buffer.append` → `input_audio_buffer.commit` → `response` с `text` и `transcript` для принятой аудиореплики. Он требует `usr_`/`dev_` токен. Формат и восстановление описаны в [`docs/assistant-packets-api.md`](docs/assistant-packets-api.md). Автоматическая проверка reconnect, повторов фреймов и границ доступа: `npm run test:api` (внешние модели в тестах подставные).
+The SDK streaming path at `/api/assistant/live` accepts `session.start`, `input_audio_buffer.append`, and `input_audio_buffer.commit`. It returns a `response` containing `text` and `transcript` for the accepted audio turn. Supply a `usr_` or `dev_` token. `npm run test:api` tests reconnects, frame retries, and access boundaries using model fixtures. [Packet format and recovery](docs/assistant-packets-api.md)
 
-Пакетный путь для очков: [`docs/assistant-packets-api.md`](docs/assistant-packets-api.md). Авторизованный WebSocket `/api/assistant/live` принимает завершённые реплики PCM16 16/24 кГц или готовый текст и возвращает текстовую подсказку. Сессии, очередь и результаты сохраняются в БД: reconnect восстанавливает события по курсору, повтор пакета с тем же ID не запускает новую обработку. Клиент отвечает за переподключение и хранение ещё не принятых пакетов. Режим рассчитан на один процесс backend и сохранённый volume; RAG и материалы пока отложены.
+The authenticated WebSocket also accepts completed PCM16 turns at 16 or 24 kHz and ready-to-use text, and returns text hints. The database stores sessions, queued requests, and results. Reconnects restore events from a cursor. Resending a packet with the same ID does not trigger a second inference. The client handles reconnects and retains packets the server has yet to accept. [Glasses packet API](docs/assistant-packets-api.md)
 
-Первый этап переговорного ассистента предоставляет вход в Telegram Mini App по проверенному `initData` или через Google, привязку очков по коду, настройки, людей и встречи с целями. Контракт реализованных ручек: [`docs/backend-foundation-api.md`](docs/backend-foundation-api.md). Для Mini App задайте `TELEGRAM_BOT_TOKEN`; для Google — `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`. Данные приложения и MTProto-сессии хранятся в PostgreSQL, схема управляется Prisma Migrate. Для локальной разработки поднимите БД командой `docker compose up -d postgres`; NestJS подключается по `DATABASE_URL`.
+The API supports Telegram Mini App sign-in with verified `initData`, Google sign-in, device pairing by code, settings, people, and meetings with goals. Set `TELEGRAM_BOT_TOKEN` for the Mini App and `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI` for Google. PostgreSQL stores application data and MTProto sessions. Prisma Migrate manages the schema. For local development, start PostgreSQL with `docker compose up -d postgres`. NestJS connects through `DATABASE_URL`. [Backend API contract](docs/backend-foundation-api.md)
 
-Через API клиент может выбрать событие Google Calendar или принять предложение из Telegram Business, сопоставить участников с карточками и подготовить справку по разрешённым личным чатам и выбранным документам Drive. Запись встречи в основной календарь требует отдельного разрешения и подтверждения времени. Для подключения календаря задайте `GOOGLE_TOKEN_ENCRYPTION_KEY` и зарегистрируйте точный callback из `GOOGLE_REDIRECT_URI`. [Настройка вебхука, Picker и API подготовки](docs/backend-foundation-api.md#выбор-встречи-и-участников)
+The client can select a Google Calendar event or accept a Telegram Business suggestion, match attendees to contact profiles, and prepare a briefing using authorized personal chats and selected Drive documents. Publishing a meeting to the primary calendar requires separate permission and a confirmed time. To connect Calendar, set `GOOGLE_TOKEN_ENCRYPTION_KEY` and register the exact `GOOGLE_REDIRECT_URI` callback. [Webhook, Picker, and meeting preparation](docs/backend-foundation-api.md#выбор-встречи-и-участников)
 
-Google OAuth начинается и завершается в одном браузере с HttpOnly cookie `SameSite=Lax`. Размещайте клиент и API на одном сайте либо проксируйте `/api` с callback через origin клиента. Для запросов между разными origin одного сайта укажите `credentials: "include"` и точный origin клиента в `CORS_ORIGINS`. Для подключения из Telegram используйте одноразовый код перехода `POST /api/auth/browser-handoff` → ввод кода во внешнем веб-клиенте → `POST /api/auth/browser-handoff/claim`. Это создаёт сессию того же пользователя перед Google OAuth.
+Google OAuth starts and finishes in the same browser with a `SameSite=Lax` HttpOnly cookie. Host the client and API on the same site or proxy `/api` and the callback through the client origin. For cross-origin requests on the same site, use `credentials: "include"` and add the exact client origin to `CORS_ORIGINS`. Installed Even Hub packages use an HTTP loopback origin with a dynamic port. Their sign-in code exchange and supported Bearer API calls use `credentials: "omit"`. To connect from Telegram, request a one-time handoff code with `POST /api/auth/browser-handoff` and redeem it in the external browser through `POST /api/auth/browser-handoff/claim`. This creates a session for the same account before Google OAuth.
 
-`npm run test:api` собирает backend и проверяет HTTP/WebSocket-сценарии без внешних API.
+`npm run test:api` builds the backend and tests HTTP and WebSocket flows with provider fixtures. [Client request and event contracts](docs/client-api.md)
 
-Подробные контракты запросов и событий для клиентского приложения находятся в [`docs/client-api.md`](docs/client-api.md).
+Another NestJS module can import `VoiceModule` and inject `VoiceService`. The service provides `transcribe(audio, signal)`, `answer(prompt, options, signal)`, and `respond(audio, options, signal)`. These methods accept a shared audio input type and are independent of Express and WebSocket.
 
-Другой NestJS-модуль может импортировать `VoiceModule` и внедрить `VoiceService`. Он предоставляет `transcribe(audio, signal)`, `answer(prompt, options, signal)` и комбинированный `respond(audio, options, signal)`. Функции принимают audio input общего вида и не зависят от Express или WebSocket.
-
-В режиме `AUDIO_BACKEND=whisper` голосовой путь работает как агентный контур: локальный Whisper выдаёт транскрипт, OpenRouter выбирает функции, `AgentService` запускает их и передаёт результаты модели для финального ответа. Прямой аудиорежим формирует текстовые подсказки без исполнения Telegram-инструментов; существующие ручные Telegram HTTP-ручки сохранены. Интеграции добавляют функции в `ToolRegistry`, а не помещают логику сервиса в WebSocket gateway. Для изменяющих состояние функций предусмотрен флаг `confirmation: "required"`.
+With `AUDIO_BACKEND=whisper`, local Whisper produces a transcript, OpenRouter selects tools, and `AgentService` runs them and sends the results to the model for a final answer. The direct audio path produces text hints without executing Telegram tools. Existing manual Telegram HTTP endpoints remain available. Integrations register functions in `ToolRegistry`. State-changing tools can set `confirmation: "required"`.
 
 ```ts
 import { Injectable, Module } from "@nestjs/common";
@@ -131,32 +129,32 @@ export class TelegramVoiceHandler {
 }
 ```
 
-Для локальной проверки задайте `VOICE_DIAGNOSTICS_ENABLED=true` и перезапустите бэк. По умолчанию диагностические маршруты отвечают HTTP 404.
+To enable the diagnostic routes locally, set `VOICE_DIAGNOSTICS_ENABLED=true` and restart the backend. By default those routes return HTTP 404.
 
-`POST /api/voice` принимает multipart/form-data:
+`POST /api/voice` accepts multipart form data with the following fields.
 
-- `audio` — в прямом режиме `wav` или `mp3`; в режиме Whisper также `webm`, `m4a`, `mp4`, `ogg` и `flac`;
-- `model` — необязательный ID модели OpenRouter;
-- `system_prompt` — необязательная инструкция;
-- `conversation` — необязательная JSON-история из сообщений `user` и `assistant`.
+- `audio` accepts WAV and MP3 in direct mode. Whisper mode also accepts WebM, M4A, MP4, OGG, and FLAC.
+- `model` is an optional OpenRouter model ID.
+- `system_prompt` is an optional instruction.
+- `conversation` is optional JSON history containing `user` and `assistant` messages.
 
-`/api/voice/live` — WebSocket для JSON событий. Клиент отправляет `configure`, затем `input_audio_buffer.append` с base64 PCM16 24 кГц mono фреймами. В режиме `openrouter` backend возвращает `transcript` после STT и затем `assistant_token` с ответом; `transcript_delta` доступен только в режиме локального Whisper. HTTP `POST /api/voice` возвращает SSE `transcript`, затем `token`/`done` или `error`.
+`/api/voice/live` accepts JSON events over WebSocket. Send `configure`, then `input_audio_buffer.append` with base64-encoded PCM16 mono frames at 24 kHz. In `openrouter` mode the backend emits `transcript` after STT, then `assistant_token` as it generates a response. `transcript_delta` is available only in local Whisper mode. HTTP `POST /api/voice` streams an SSE `transcript`, followed by `token` and `done` or by `error`.
 
-`GET /api/health` показывает `audioBackend`, текстовую `defaultModel`, `transcriptionModel`, наличие ключа (`openrouterConfigured`) и `whisperEndpoint` (`null` для режима OpenRouter). Это проверка конфигурации приложения, а не доступности внешнего провайдера или валидности ключа.
+`GET /api/health` reports `audioBackend`, `defaultModel`, `transcriptionModel`, `openrouterConfigured`, and `whisperEndpoint` (`null` in OpenRouter mode). It checks application configuration. It does not test provider availability or key validity.
 
-Для передачи аудио клиент открывает WebSocket-сессию. В режиме `openrouter` backend определяет границы фрагментов простым порогом громкости RMS и паузой 700 мс, ограничивая фрагмент 12 секундами. Каждый фрагмент отправляется отдельным STT запросом; это не потоковое распознавание пословно и не полноценный речевой VAD: шум может вызывать ложные границы. `input_audio_buffer.commit` вручную завершает текущий фрагмент; `stop` отправляет оставшееся аудио и дожидается ответов. В режиме локального Whisper границы определяет его VAD, доступны транскрипции и агентные события `tool_call`, `tool_result`, `approval_required`.
+For audio streaming, open a WebSocket session. In `openrouter` mode the diagnostic backend splits audio using an RMS volume threshold and a 700 ms pause, with a 12-second maximum per chunk. Each chunk goes to STT separately. Background noise can affect these boundaries. `input_audio_buffer.commit` closes the current chunk manually. `stop` submits remaining audio and waits for responses. In local Whisper mode, Whisper's VAD determines boundaries and the stream can include transcription and agent events such as `tool_call`, `tool_result`, and `approval_required`.
 
-## Приватность
+## Privacy
 
-В режиме `AUDIO_BACKEND=openrouter` **аудио отправляется в OpenRouter STT**, полученный текст сохраняется как транскрипт и передаётся текстовой модели OpenRouter вместе с историей диалога. В режиме `whisper` аудио распознаётся локальным STT, а в OpenRouter уходят текст транскрипции, история и описания доступных функций. Пакетная очередь временно хранит принятое аудио в БД до завершения или ошибки; результаты сохраняются для восстановления. Для локального доступа приложение привязывает опубликованный Docker порт к `127.0.0.1`.
+With `AUDIO_BACKEND=openrouter`, the server sends audio to OpenRouter STT and supplies the resulting transcript and conversation history to the configured text model through OpenRouter. In `whisper` mode, local Whisper transcribes the audio. The transcript, history, and available tool descriptions go to OpenRouter. The packet queue stores accepted audio in the database until processing completes or fails and retains results for recovery. Docker publishes the local port on `127.0.0.1`.
 
-### Проверка говорящих с эталоном Scribe
+### Verify speakers with a Scribe reference sample
 
-Для одной тестовой встречи задайте на бэкенде `SCRIBE_REFERENCE_MEETING` равным её UUID. При обычной калибровке в этой встрече бэкенд выбирает 4–5 секунд речи из принятых окон и сохраняет образец с отпечатком. Образец попадает в профиль аккаунта только при выборе сохранения для следующих встреч. Старые профили продолжают работать по отпечатку.
+Set `SCRIBE_REFERENCE_MEETING` to the UUID of one test meeting. During ordinary calibration in that meeting, the backend selects four to five seconds of speech from accepted audio windows and stores the sample with a voiceprint. Saving it to the account profile requires choosing to use it in future meetings. Existing voiceprints remain usable.
 
-При транскрибации через OpenRouter с `elevenlabs/scribe-v2` образец и 500 мс тишины добавляются перед пакетом. Итог собирается из слов после границы с пересчётом времени. Неполная разметка или слово на границе приводит к повтору на оригинальном аудио. Диагностическая дорожка привязана ко времени микрофона. В другой встрече образец не передаётся без переключения UUID.
+When transcribing with `elevenlabs/scribe-v2` through OpenRouter, the backend prefixes the packet with the sample and 500 ms of silence. It builds the result from the words after the reference boundary and adjusts their timestamps. If word timing is incomplete or a word crosses the boundary, it retries with the original audio. The diagnostic track aligns with the microphone clock. The sample is used only for the configured meeting UUID.
 
-Голосовые из разрешённых групп участвуют в проверке уже привязанного Telegram-контакта по сообщениям, поступившим в очередь групповых уведомлений. Считаются отдельные записи одного отправителя, проверенные по исходному сообщению в группе. Профиль создаётся при согласии минимум пяти разных записей, ручной профиль сохраняет приоритет. В тестовой встрече автоматическая подпись контакта требует согласующихся совпадений в двух разных аудиопакетах. Подтвердить участника вручную можно по реплике.
+Voice messages from authorized groups can help identify an already linked Telegram contact. The backend considers messages from the group notification queue and checks each distinct recording against its source message. It enrolls a profile when at least five separate recordings agree, while manually enrolled profiles take priority. In the test meeting, automatic speaker labeling requires consistent matches across two separate audio packets. A participant can also be identified manually from a turn.
 
 ### Gmail on glasses
 

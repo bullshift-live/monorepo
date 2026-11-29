@@ -39,3 +39,15 @@ test("a rejected native list allows the existing text renderer to take over", as
   assert.equal(await list.render({ name: "meetings", title: "Today", rows: [{ id: "a", label: "Sync" }] }, "", "", false), false)
   assert.equal(list.active, false)
 })
+
+test("a confirmation without a badge displays the full Russian heading", async () => {
+  let page
+  const list = new NativeListRenderer({
+    async rebuildPageContainer(value) { page = value; return true },
+  })
+  const title = "Завершить эту встречу?"
+  const rows = [{ id: "cancel", label: "Отмена" }, { id: "end", label: "Завершить встречу" }]
+  assert.equal(await list.render({ name: "confirm", title, rows }, "", "", false), true)
+  assert.equal(page.textObject.find(box => box.containerName === "heading").content, title)
+  assert.equal(page.textObject.find(box => box.containerName === "arrival"), undefined)
+})

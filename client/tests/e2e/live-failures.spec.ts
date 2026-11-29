@@ -1396,3 +1396,19 @@ test("web requests while paused and native menu requests while recording reach t
   await expect(html).toHaveAttribute("data-mic","on")
   expect(commands).toHaveLength(2)
 })
+
+test("quick swipes each advance the selection in the meeting actions", async ({page}) => {
+  await mockMeeting(page, {deviceStatus:true})
+  await mockAudioSocket(page)
+  await page.goto("/#/meetings/test/live")
+  await page.getByRole("button", {name:"Start recording"}).click()
+  const html = page.locator("html")
+  await expect(html).toHaveAttribute("data-mic", "on")
+  const swipe = (count: number) => page.evaluate(count => {
+    for (let index = 0; index < count; index++) {
+      window.dispatchEvent(new CustomEvent("glasses-gesture", { detail: 2 }))
+    }
+  }, count)
+  await swipe(3)
+  await expect(html).toHaveAttribute("data-lens", /> Return to listening/)
+})
