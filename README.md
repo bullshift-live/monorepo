@@ -96,7 +96,7 @@ You need **Node.js 22.14+**, **pnpm 10.33.0**, **Docker with Compose**, and an *
 ### 1. Start the backend
 
 ```sh
-git clone https://github.com/GramMastery/monorepo.git bullshift
+git clone https://github.com/bullshift-live/monorepo.git bullshift
 cd bullshift
 pnpm install --frozen-lockfile
 cp -n backend/.env.example backend/.env
