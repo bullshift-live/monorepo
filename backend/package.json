@@ -27,6 +27,7 @@
     "@nestjs/core": "^11.1.9",
     "@nestjs/platform-express": "^11.1.9",
     "@prisma/client": "^6.19.3",
+    "big-integer": "^1.6.52",
     "dotenv": "^16.4.7",
     "google-auth-library": "^11.3.4",
     "ipaddr.js": "^2.5.0",

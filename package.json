@@ -1,0 +1,19 @@
+{
+  "name": "bullshift-monorepo",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter ./backend run db:generate && pnpm --parallel --filter ./backend --filter ./client run dev",
+    "dev:backend": "pnpm --filter ./backend run db:generate && pnpm --filter ./backend run dev",
+    "dev:client": "pnpm --filter ./client run dev",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm --filter ./backend run db:generate && pnpm -r run typecheck",
+    "lint": "pnpm --filter ./client run lint",
+    "test": "pnpm -r run test",
+    "test:api": "pnpm --filter ./backend run test:api",
+    "test:e2e": "pnpm --filter ./client run test:e2e"
+  }
+}

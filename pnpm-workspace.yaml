@@ -1,0 +1,9 @@
+packages:
+  - backend
+  - client
+
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - esbuild
+  - prisma
