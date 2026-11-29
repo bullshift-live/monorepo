@@ -1,0 +1,70 @@
+name: hacaton
+
+services:
+  client:
+    depends_on:
+      backend:
+        condition: service_healthy
+    build: .
+    environment:
+      VITE_WORKSPACE_WEB_URL: ${VITE_WORKSPACE_WEB_URL:-}
+      VITE_GOOGLE_CALENDAR_CLIENT_ID: ${VITE_GOOGLE_CALENDAR_CLIENT_ID:-}
+      # Docker Desktop bind mounts can miss host file events after a branch switch.
+      CHOKIDAR_USEPOLLING: "true"
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./src:/app/src:ro
+      - ./index.html:/app/index.html:ro
+      - ./vite.config.ts:/app/vite.config.ts:ro
+      - ./thequietlens:/app/thequietlens:ro
+
+  backend:
+    extends:
+      file: ../backend/compose.yaml
+      service: app
+    build:
+      context: ../backend
+      target: development
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+      AUDIO_BACKEND: whisper
+    volumes:
+      - ../backend/public:/app/public:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      whisper:
+        condition: service_started
+    develop:
+      watch:
+        - action: rebuild
+          path: ../backend/src
+        - action: rebuild
+          path: ../backend/scripts
+        - action: rebuild
+          path: ../backend/prisma
+        - action: rebuild
+          path: ../backend/tsconfig.json
+        - action: rebuild
+          path: ../backend/package-lock.json
+        - action: rebuild
+          path: ../backend/package.json
+
+  postgres:
+    extends:
+      file: ../backend/compose.yaml
+      service: postgres
+
+  whisper:
+    extends:
+      file: ../backend/compose.yaml
+      service: whisper
+    profiles: !reset []
+
+volumes:
+  whisper-models:
+  postgres-data:
+  telegram-data:

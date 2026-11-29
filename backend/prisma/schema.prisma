@@ -1,0 +1,1122 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AppUser {
+  notionConnection NotionConnection?
+  notionOauthState NotionOauthState?
+  glassesNotificationPreferences Json @default("{}") @map("glasses_notification_preferences")
+  dialogReadJobs TelegramDialogReadJob[]
+  memoryThreads MemoryThread[]
+  telegramLoginChallenges TelegramLoginChallenge[]
+  knowledgeItems KnowledgeItem[]
+  personalTelegramGeneration Int @default(0) @map("personal_telegram_generation")
+  personalTelegramEnabled Boolean? @map("personal_telegram_enabled")
+  personalTelegramSession TelegramSession?
+  id             String            @id @db.Uuid
+  email          String?
+  passwordHash   String?           @map("password_hash")
+  speakerProfiles Json             @default("{}") @map("speaker_profiles")
+  name           String
+  preferences    Json              @default("{\"language\":\"ru\",\"hint_frequency\":\"rare\",\"hint_types\":[\"fact_check\",\"question\",\"goal\",\"tactic\",\"progress\"],\"retain_transcript\":true}")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  sessions       AppSession[]
+  identities     AuthIdentity[]
+  devices        Device[]
+  pairings       DevicePairing[]
+  people         Person[]
+  invitationMessages TelegramInvitationMessage[]
+  autoPreparations AutoPreparation[]
+  suggestions   MeetingSuggestion[]
+  meetings       Meeting[]
+  assistantSessions AssistantSession[]
+  googleFlows    GoogleOAuthFlow[]
+  gmailMailbox GmailMailbox?
+  googleConnection GoogleConnection?
+  handoffs       BrowserHandoff[]
+  mcpConnections McpConnection[]
+  mcpOAuthFlows  McpOAuthFlow[]
+
+  @@map("app_users")
+}
+
+model AppSession {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @default(dbgenerated("(now() + '30 days'::interval)")) @map("expires_at") @db.Timestamptz(6)
+  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  googleFlows GoogleOAuthFlow[]
+  handoffs  BrowserHandoff[]
+  @@index([userId], map: "app_sessions_user_idx")
+  @@map("app_sessions")
+}
+
+model AuthIdentity {
+  provider  String
+  subject   String
+  userId    String   @map("user_id") @db.Uuid
+  email     String?
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([provider, subject])
+  @@unique([userId, provider])
+  @@map("auth_identities")
+}
+
+model Device {
+  id         String   @id @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  name       String
+  tokenHash  String   @unique @map("token_hash")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  user       AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId], map: "devices_user_id_idx")
+  @@map("devices")
+}
+
+model DevicePairing {
+  id         String   @id @db.Uuid
+  codeHash   String   @unique @map("code_hash")
+  pollHash   String   @unique @map("poll_hash")
+  name       String
+  userId     String?  @map("user_id") @db.Uuid
+  deviceId   String   @map("device_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+  deliveredAt DateTime? @map("delivered_at") @db.Timestamptz(6)
+  user       AppUser? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("device_pairings")
+}
+
+model BrowserHandoff {
+  id        String   @id @db.Uuid
+  codeHash  String   @unique @map("code_hash")
+  userId    String   @map("user_id") @db.Uuid
+  sessionId String   @map("session_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   AppSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@map("browser_handoffs")
+}
+
+model Person {
+  telegramReplyDrafts TelegramReplyDraft[]
+  memoryThreads MemoryThread[]
+  chatActions TelegramChatActionItem[]
+  portraitDescriptions PersonPortraitAbout[]
+  knowledgeItems KnowledgeItem[]
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  name      String
+  notes     String   @default("")
+  speakerProfiles Json @default("{}") @map("speaker_profiles")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user      AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  meetings  Meeting[]
+  additionalMeetings MeetingParticipant[]
+  commitments Commitment[]
+  memoryVectors PersonMemoryVector[]
+  identities PersonIdentity[]
+  acceptedSuggestions MeetingSuggestion[]
+  @@unique([id, userId], map: "people_id_owner")
+  @@index([userId], map: "people_user_idx")
+  @@map("people")
+}
+
+model PersonPortraitAbout {
+  personId String   @id @map("person_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  digest   String
+  status   String
+  about    String   @default("")
+  attempts Int      @default(0)
+  dueAt    DateTime? @map("due_at") @db.Timestamptz(6)
+  lease    String?  @db.Uuid
+  person   Person   @relation(fields: [personId, userId], references: [id, userId], onDelete: Cascade)
+  @@map("person_portrait_about")
+}
+
+model Meeting {
+  selectedTelegramChats MeetingTelegramChat[]
+  knowledgeSources MeetingKnowledgeSource[]
+  calendarScheduledAt DateTime? @map("calendar_scheduled_at") @db.Timestamptz(6)
+  calendarSyncIssue String? @map("calendar_sync_issue")
+  calendarSeenAt DateTime? @map("calendar_seen_at") @db.Timestamptz(6)
+  preparationScope Json? @map("preparation_scope")
+  id               String   @id @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  title            String
+  type             String
+  personId         String?  @map("person_id") @db.Uuid
+  goals            Json
+  userRole         String   @default("") @map("user_role")
+  instructions     String   @default("")
+  scheduledAt      DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  language         String   @default("ru")
+  hintFrequency    String   @default("rare") @map("hint_frequency")
+  hintTypes        Json     @default("[\"fact_check\",\"question\",\"goal\",\"tactic\",\"progress\"]") @map("hint_types")
+  retainTranscript Boolean @default(true) @map("retain_transcript")
+  status           String   @default("draft")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user             AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person           Person? @relation(fields: [personId], references: [id], onDelete: SetNull)
+  additionalParticipants MeetingParticipant[]
+  assistantSessions AssistantSession[]
+  mcpSources        MeetingMcpSource[]
+  briefing           MeetingBriefing?
+  report             MeetingReport?
+  materials          MeetingMaterial[]
+  requestId String? @map("request_id") @db.Uuid
+  originKey String? @map("origin_key")
+  suggestions MeetingSuggestion[]
+  calendarPublication CalendarPublication?
+  @@unique([id, userId], map: "meetings_id_owner")
+  @@unique([userId, requestId])
+  @@unique([userId, originKey], map: "meetings_origin_key")
+  @@index([userId, scheduledAt], map: "meetings_user_schedule_idx")
+  @@map("meetings")
+}
+
+model MeetingParticipant {
+  meetingId String @map("meeting_id") @db.Uuid
+  personId  String @map("person_id") @db.Uuid
+  position  Int
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  person    Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+  @@id([meetingId, personId])
+  @@index([personId])
+  @@map("meeting_participants")
+}
+
+model AssistantSession {
+  transcriptArchived Boolean @default(false) @map("transcript_archived")
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  meetingId String?  @map("meeting_id") @db.Uuid
+  status    String   @default("open")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @default(dbgenerated("(now() + '7 days'::interval)")) @map("expires_at") @db.Timestamptz(6)
+  user      AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  speakerCalibration Json? @map("speaker_calibration")
+  meeting   Meeting? @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  requests  AssistantRequest[]
+  events    AssistantEvent[]
+  frames    AssistantAudioFrame[]
+  audioBuffers AssistantAudioBuffer[]
+  turnEmbeddings AssistantTurnEmbedding[]
+  @@index([meetingId, status], map: "assistant_sessions_meeting_idx")
+  @@map("assistant_sessions")
+}
+
+model AssistantRequest {
+  sessionId String @map("session_id") @db.Uuid
+  requestId String @map("request_id")
+  packet    Json?
+  hash      String
+  status    String @default("queued")
+  leaseToken String? @map("lease_token") @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  session   AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@id([sessionId, requestId])
+  @@map("assistant_requests")
+}
+
+model AssistantEvent {
+  decisionSources KnowledgeItem[]
+  id        BigInt @id @default(autoincrement())
+  sessionId String @map("session_id") @db.Uuid
+  payload   Json
+  session   AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([sessionId, id], map: "assistant_events_session_idx")
+  @@map("assistant_events")
+}
+
+model AssistantAudioBuffer {
+  sessionId String @map("session_id") @db.Uuid
+  requestId String @map("request_id")
+  sampleRate Int @map("sample_rate")
+  byteCount Int @map("byte_count")
+  session AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@id([sessionId, requestId, sampleRate])
+  @@map("assistant_audio_buffers")
+}
+
+model AssistantAudioFrame {
+  sessionId String @map("session_id") @db.Uuid
+  requestId String @map("request_id")
+  seq       Int
+  audio     String
+  sampleRate Int @map("sample_rate")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  session   AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@id([sessionId, requestId, seq])
+  @@map("assistant_audio_frames")
+}
+
+model AssistantTurnEmbedding {
+  sessionId String @map("session_id") @db.Uuid
+  requestId String @map("request_id")
+  model     String
+  embedding Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  session   AssistantSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@id([sessionId, requestId])
+  @@index([sessionId], map: "assistant_turn_embeddings_session_idx")
+  @@map("assistant_turn_embeddings")
+}
+
+model GoogleOAuthFlow {
+  id          String @id @db.Uuid
+  purpose     String
+  stateHash   String @unique @map("state_hash")
+  pollHash    String @unique @map("poll_hash")
+  browserHash String @map("browser_hash")
+  userId      String? @map("user_id") @db.Uuid
+  sessionId   String? @map("session_id") @db.Uuid
+  nonce       String
+  codeVerifier String @map("code_verifier")
+  status      String @default("pending")
+  identity    Json?
+  credentials String?
+  error       String?
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(6)
+  user        AppUser? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session     AppSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@map("google_oauth_flows")
+}
+
+model GoogleConnection {
+  calendarNotBefore DateTime? @map("calendar_not_before") @db.Timestamptz(6)
+  livePreferenceSet Boolean @map("live_preference_set") @default(false)
+  liveEnabled Boolean @map("live_enabled") @default(false)
+  syncStatus String @map("sync_status") @default("idle")
+  lastSyncedAt DateTime? @map("last_synced_at") @db.Timestamptz(6)
+  liveDue DateTime @map("live_due") @default(now()) @db.Timestamptz(6)
+  liveClaim String? @map("live_claim") @db.Uuid
+  liveWindow DateTime? @map("live_window") @db.Timestamptz(6)
+  livePage String? @map("live_page")
+  liveCursor String? @map("live_cursor")
+  liveReconciling Boolean @map("live_reconciling") @default(false)
+  preparationScanToken String? @map("preparation_scan_token") @db.Uuid
+  @@index([nextPreparationScan,userId], map: "google_preparation_scan_due")
+  nextPreparationScan DateTime @default(now()) @map("next_preparation_scan") @db.Timestamptz(6)
+  userId      String @id @map("user_id") @db.Uuid
+  googleSub   String @map("google_sub")
+  email       String?
+  refreshToken String @map("refresh_token")
+  scopes      Json
+  connectedAt DateTime @default(now()) @map("connected_at") @db.Timestamptz(6)
+  user        AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("google_connections")
+}
+
+model McpConnection {
+  knowledgeItems KnowledgeItem[]
+  id                   String   @id @db.Uuid
+  userId               String   @map("user_id") @db.Uuid
+  name                 String
+  serverUrl            String   @map("server_url")
+  serverName           String?  @map("server_name")
+  status               String   @default("pending")
+  issuer               String?
+  scope                String?
+  oauthClientEncrypted String?  @map("oauth_client_encrypted")
+  oauthTokensEncrypted String?  @map("oauth_tokens_encrypted")
+  connectedAt          DateTime? @map("connected_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                 AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  flows                McpOAuthFlow[]
+  meetings             MeetingMcpSource[]
+  @@unique([userId, serverUrl])
+  @@index([userId, status], map: "mcp_connections_user_status_idx")
+  @@map("mcp_connections")
+}
+
+model McpOAuthFlow {
+  id             String   @id @db.Uuid
+  connectionId   String   @map("connection_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  stateHash      String   @unique @map("state_hash")
+  payloadEncrypted String @map("payload_encrypted")
+  status         String   @default("pending")
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  connection     McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  user           AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt], map: "mcp_oauth_flows_user_expiry_idx")
+  @@map("mcp_oauth_flows")
+}
+
+model MeetingMcpSource {
+  meetingId    String @map("meeting_id") @db.Uuid
+  connectionId String @map("connection_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  meeting      Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  connection   McpConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  @@id([meetingId, connectionId])
+  @@index([connectionId], map: "meeting_mcp_sources_connection_idx")
+  @@map("meeting_mcp_sources")
+}
+
+model MeetingMaterial {
+  telegramGrantId String? @map("telegram_grant_id") @db.Uuid
+  telegramGrant TelegramContextCursor? @relation(fields: [telegramGrantId], references: [grantId], onDelete: SetNull, onUpdate: NoAction)
+  id        String   @id @db.Uuid
+  meetingId String   @map("meeting_id") @db.Uuid
+  type      String
+  title     String
+  status    String
+  content   String?
+  filename  String?
+  sourceUrl String?  @map("source_url")
+  indexStatus String @default("pending") @map("index_status")
+  indexFailures Int @default(0) @map("index_failures")
+  indexRetryAt DateTime? @map("index_retry_at") @db.Timestamptz(6)
+  indexAttemptId String? @map("index_attempt_id") @db.Uuid
+  indexStartedAt DateTime? @map("index_started_at") @db.Timestamptz(6)
+  indexError String? @map("index_error")
+  chunks MaterialChunk[]
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  requestId String? @map("request_id") @db.Uuid
+  originKey String? @map("origin_key")
+  @@unique([meetingId, requestId])
+  @@unique([meetingId, originKey], map: "materials_origin_key")
+  @@index([meetingId, createdAt], map: "meeting_materials_meeting_created_idx")
+  @@index([status, updatedAt], map: "meeting_materials_status_updated_idx")
+  @@index([indexStatus, status, updatedAt], map: "meeting_materials_index_queue_idx")
+  @@map("meeting_materials")
+}
+
+model MaterialChunk {
+  materialId String @map("material_id") @db.Uuid
+  ordinal Int
+  content String
+  startOffset Int @map("start_offset")
+  endOffset Int @map("end_offset")
+  embeddingModel String @map("embedding_model")
+  dimensions Int
+  embedding Unsupported("vector")
+  material MeetingMaterial @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@id([materialId, ordinal])
+  @@map("material_chunks")
+}
+
+model MeetingReport {
+  behaviorSavedNotes Json @default("{}") @map("behavior_saved_notes")
+  id        String   @id @db.Uuid
+  meetingId String   @unique @map("meeting_id") @db.Uuid
+  status    String
+  payload   Json?
+  reviewedPayload Json? @map("reviewed_payload")
+  confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  error     String?
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  meeting   Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  commitments Commitment[]
+  memoryVectors PersonMemoryVector[]
+  @@index([status, updatedAt], map: "meeting_reports_status_updated_idx")
+  @@map("meeting_reports")
+}
+
+model Commitment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  personId  String   @map("person_id") @db.Uuid
+  reportId  String   @map("report_id") @db.Uuid
+  sourceKey String   @map("source_key")
+  who       String?
+  what      String
+  dueDate   DateTime? @map("due_date") @db.Date
+  status    String   @default("open")
+  eventIds  Json     @map("event_ids")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  person    Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+  report    MeetingReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  memoryVectors PersonMemoryVector[]
+  @@unique([reportId, sourceKey], map: "commitments_report_source_key")
+  @@index([personId, status, dueDate], map: "commitments_person_status_due_idx")
+  @@map("commitments")
+}
+
+model PersonMemoryVector {
+  sourceId String @id @map("source_id") @db.Uuid
+  personId String @map("person_id") @db.Uuid
+  reportId String @map("report_id") @db.Uuid
+  commitmentId String? @map("commitment_id") @db.Uuid
+  contentHash String @map("content_hash")
+  model String
+  dimensions Int
+  embedding Unsupported("vector")
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  report MeetingReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  commitment Commitment? @relation(fields: [commitmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@index([personId], map: "person_memory_vectors_person_idx")
+  @@map("person_memory_vectors")
+}
+
+model MeetingBriefing {
+  calendarScope Json? @map("calendar_scope")
+  id        String   @id @db.Uuid
+  meetingId String   @unique @map("meeting_id") @db.Uuid
+  status    String   @default("pending")
+  payload   Json?
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  @@map("meeting_briefings")
+}
+
+model TelegramContextAccount {
+  userId String @id @map("user_id") @db.Uuid
+  provider String @default("telegram")
+  availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+  leaseToken String? @map("lease_token") @db.Uuid
+  @@index([availableAt,userId], map: "telegram_context_account_due")
+  @@map("telegram_context_accounts")
+}
+
+model TelegramContextVerification {
+  grantId String @map("grant_id") @db.Uuid
+  cursor TelegramContextCursor @relation(fields: [grantId], references: [grantId], onDelete: Cascade, onUpdate: Cascade)
+  messageId Int @map("message_id")
+  generation BigInt
+  @@id([grantId,messageId])
+  @@index([grantId,generation,messageId], map: "telegram_context_verification_order")
+  @@map("telegram_context_verifications")
+}
+
+model TelegramContextCursor {
+  telegramReplyDrafts TelegramReplyDraft[]
+  chatActionCursor TelegramChatActionCursor?
+  verifications TelegramContextVerification[]
+  webhookGeneration BigInt @default(0) @map("webhook_generation")
+  lastWebhookAt DateTime? @map("last_webhook_at") @db.Timestamptz(6)
+  decisionSources KnowledgeItem[]
+  portraitBootstrapAt DateTime @default(now()) @map("portrait_bootstrap_at") @db.Timestamptz(3)
+  portraitSince DateTime? @map("portrait_since") @db.Timestamptz(3)
+  relationReviewDue DateTime? @map("relation_review_due") @db.Timestamptz(6)
+  priorityReviewDue DateTime? @map("priority_review_due") @db.Timestamptz(6)
+  portraitDueV3 DateTime? @map("portrait_due_v3") @db.Timestamptz(6)
+  portraitDueV2 DateTime? @map("portrait_due_v2") @db.Timestamptz(6)
+  portraitDue DateTime? @map("portrait_due") @db.Timestamptz(6)
+  portraitClaim String? @map("portrait_claim") @db.Uuid
+  portraitAttempts Int @default(0) @map("portrait_attempts")
+  portraitMonthlyDue DateTime? @map("portrait_monthly_due") @db.Timestamptz(6)
+  portraitMonthlyClaim String? @map("portrait_monthly_claim") @db.Uuid
+  portraitMonthlyAttempts Int @default(0) @map("portrait_monthly_attempts")
+  attachmentRescanResume Int? @map("attachment_rescan_resume")
+  portraitSnapshot Json? @map("portrait_snapshot")
+  portraitSnapshotPersonId String? @map("portrait_snapshot_person_id") @db.Uuid
+  portraitValidUntil DateTime? @map("portrait_valid_until") @db.Timestamptz(6)
+  portraitRefreshedAt DateTime? @map("portrait_refreshed_at") @db.Timestamptz(6)
+  portraitDirty Boolean @default(false) @map("portrait_dirty")
+  portraitReadOlder Boolean @default(false) @map("portrait_read_older")
+  materials MeetingMaterial[]
+  userId String @map("user_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  provider String @default("telegram")
+  grantId String @unique @default(dbgenerated("gen_random_uuid()")) @map("grant_id") @db.Uuid
+  suggestions MeetingSuggestion[]
+  invitationSince DateTime @default(now()) @map("invitation_since") @db.Timestamptz(6)
+  invitationLastClaim DateTime? @map("invitation_last_claim") @db.Timestamptz(6)
+  highId Int @default(0) @map("high_id")
+  beforeId Int? @map("before_id")
+  readOlder Boolean @default(false) @map("read_older")
+  freshUntil DateTime? @map("fresh_until") @db.Timestamptz(6)
+  checked Boolean @default(false)
+  failures Int @default(0)
+  accessHash String? @map("access_hash")
+  dialogOffset Json? @map("dialog_offset")
+  nextAt DateTime @default(now()) @map("next_at") @db.Timestamptz(6)
+  @@id([userId,sessionId,chatId])
+  @@index([userId,nextAt], map: "telegram_context_chat_due")
+  @@index([nextAt,userId,sessionId,chatId], map: "telegram_context_global_due")
+  @@map("telegram_context_cursors")
+}
+
+model TelegramChatActionCursor {
+  grantId String @id @map("grant_id") @db.Uuid
+  since DateTime? @db.Timestamptz(6)
+  processedId Int @default(0) @map("processed_id")
+  claimedEnd Int? @map("claimed_end")
+  token String? @db.Uuid
+  due DateTime? @default(now()) @db.Timestamptz(6)
+  attempts Int @default(0)
+  cursor TelegramContextCursor @relation(fields: [grantId], references: [grantId], onDelete: Cascade, onUpdate: NoAction)
+  checkpoints TelegramChatActionCheckpoint[]
+  items TelegramChatActionItem[]
+  @@map("telegram_chat_action_cursors")
+}
+
+model TelegramChatActionCheckpoint {
+  grantId String @map("grant_id") @db.Uuid
+  endId Int @map("end_id")
+  cursor TelegramChatActionCursor @relation(fields: [grantId], references: [grantId], onDelete: Cascade, onUpdate: NoAction)
+  versions TelegramChatActionVersion[]
+  @@id([grantId, endId])
+  @@map("telegram_chat_action_checkpoints")
+}
+
+model TelegramChatActionItem {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grantId String @map("grant_id") @db.Uuid
+  personId String @map("person_id") @db.Uuid
+  originKey String @map("origin_key")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  cursor TelegramChatActionCursor @relation(fields: [grantId], references: [grantId], onDelete: Cascade, onUpdate: NoAction)
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  versions TelegramChatActionVersion[]
+  override TelegramChatActionOverride?
+  @@unique([grantId, id])
+  @@unique([grantId, personId, originKey])
+  @@map("telegram_chat_action_items")
+}
+
+model TelegramChatActionVersion {
+  statusMessageId Int? @map("status_message_id")
+  grantId String @map("grant_id") @db.Uuid
+  endId Int @map("end_id")
+  itemId String @map("item_id") @db.Uuid
+  kind String
+  actor String
+  text String
+  dueDate DateTime? @map("due_date") @db.Date
+  status String
+  evidence Json
+  updatedAt DateTime @default(dbgenerated("statement_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  checkpoint TelegramChatActionCheckpoint @relation(fields: [grantId, endId], references: [grantId, endId], onDelete: Cascade, onUpdate: NoAction)
+  item TelegramChatActionItem @relation(fields: [grantId, itemId], references: [grantId, id], onDelete: Cascade, onUpdate: NoAction)
+  @@id([grantId, endId, itemId])
+  @@index([itemId, endId(sort: Desc)], map: "telegram_chat_action_latest")
+  @@map("telegram_chat_action_versions")
+}
+
+model TelegramChatActionOverride {
+  afterMessageId Int @map("after_message_id")
+  id String @id @db.Uuid
+  status String
+  updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+  item TelegramChatActionItem @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@map("telegram_chat_action_overrides")
+}
+
+model TelegramContextMessage {
+  actionReplyToId Int? @map("action_reply_to_id")
+  portraitAttachment Json? @map("portrait_attachment")
+  portraitAttachmentClaim String? @map("portrait_attachment_claim") @db.Uuid
+  portraitAttachmentDue DateTime? @map("portrait_attachment_due") @db.Timestamptz(6)
+  portraitAttachmentAttempts Int @default(0) @map("portrait_attachment_attempts")
+  portraitAttachmentText String? @map("portrait_attachment_text")
+  portraitSourceVerified Boolean @default(false) @map("portrait_source_verified")
+  portraitVersion Int? @map("portrait_version") @db.SmallInt
+  portraitFacts Json? @map("portrait_facts")
+  portraitPersonId String? @map("portrait_person_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  messageId Int @map("message_id")
+  sentAt DateTime @map("sent_at") @db.Timestamptz(6)
+  outgoing Boolean
+  invitationEligible Boolean @default(false) @map("invitation_eligible")
+  voiceDocumentId String? @map("voice_document_id")
+  body String
+  @@id([userId,sessionId,chatId,messageId])
+  verifiedAt DateTime @default(now()) @map("verified_at") @db.Timestamptz(6)
+  @@index([userId,sessionId,chatId,verifiedAt,messageId], map: "telegram_context_verify_due")
+  @@map("telegram_context_messages")
+}
+
+model TelegramLoginChallenge {
+  id String @id @db.Uuid
+  ownerId String? @map("owner_id") @db.Uuid
+  owner AppUser? @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  generation Int?
+  sealed Bytes
+  passwordRequired Boolean @default(false) @map("password_required")
+  lease String? @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  expiresAt DateTime @default(dbgenerated("(now() + '10 minutes'::interval)")) @map("expires_at") @db.Timestamptz(6)
+  @@index([expiresAt], map: "telegram_login_challenge_expiry")
+  @@map("telegram_login_challenges")
+}
+
+model TelegramDialogPreview {
+  sessionId String @map("session_id") @db.Uuid
+  session TelegramSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chatId String @map("chat_id")
+  sealed Bytes
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  @@id([sessionId,chatId])
+  @@index([expiresAt], map: "telegram_dialog_preview_expiry")
+  @@map("telegram_dialog_previews")
+}
+
+model TelegramSession {
+  liveFailures Int @default(0) @map("live_failures")
+  liveRpcAfter DateTime? @map("live_rpc_after") @db.Timestamptz(6)
+  liveOwned Boolean @default(false) @map("live_owned")
+  liveNextAt DateTime @default(now()) @map("live_next_at") @db.Timestamptz(6)
+  dialogReadJobs TelegramDialogReadJob[]
+  dialogPreviews TelegramDialogPreview[]
+  ownerId String? @unique @map("app_owner_id") @db.Uuid
+  owner AppUser? @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  connectionToken String? @map("connection_token") @db.Uuid
+  connectionExpiresAt DateTime? @map("connection_expires_at") @db.Timestamptz(6)
+  id                String @id @db.Uuid
+  tokenHash         Bytes @unique @map("token_hash")
+  sessionCiphertext Bytes @map("session_ciphertext")
+  sessionIv         Bytes @map("session_iv")
+  sessionAuthTag    Bytes @map("session_auth_tag")
+  telegramUser      Json @map("telegram_user")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt        DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  expiresAt         DateTime @default(dbgenerated("(now() + '30 days'::interval)")) @map("expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  selectedChats     TelegramSelectedChat[]
+  @@index([lastSeenAt], map: "telegram_sessions_last_seen_idx")
+  @@map("telegram_sessions")
+}
+
+model TelegramPersonalInvitationCursor {
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  grantId String @default(dbgenerated("gen_random_uuid()")) @map("grant_id") @db.Uuid
+  peer Json
+  title String
+  highId Int @map("high_id")
+  nextAt DateTime @default(now()) @map("next_at") @db.Timestamptz(6)
+  leaseToken String? @map("lease_token") @db.Uuid
+  failures Int @default(0)
+  ownsInvitations Boolean @default(true) @map("owns_invitations")
+  pendingVoice Json? @map("pending_voice")
+  dialogue Json @default("[]")
+  dialogueExpiresAt DateTime? @map("dialogue_expires_at") @db.Timestamptz(6)
+  grant TelegramSelectedChat @relation(fields: [sessionId, chatId], references: [sessionId, chatId], onDelete: Cascade, onUpdate: NoAction)
+  @@id([sessionId, chatId])
+  @@index([dialogueExpiresAt], map: "telegram_personal_invitation_dialogue_expiry")
+  @@index([nextAt], map: "telegram_personal_invitation_due")
+  @@map("telegram_personal_invitation_cursors")
+}
+
+model TelegramSelectedEnrollment {
+  voiceCandidates Json @default("[]") @map("voice_candidates")
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  nextAt DateTime? @map("next_at") @db.Timestamptz(6)
+  token String? @db.Uuid
+  attempts Int @default(0)
+  beforeId Int? @map("before_id")
+  dialogCursor String? @map("dialog_cursor")
+  personId String? @map("person_id") @db.Uuid
+  grant TelegramSelectedChat @relation(fields: [sessionId,chatId], references: [sessionId,chatId], onDelete: Cascade, onUpdate: NoAction)
+  @@id([sessionId, chatId])
+  @@map("telegram_selected_enrollments")
+}
+
+model TelegramSelectedChat {
+  meetings MeetingTelegramChat[]
+  inboxReadMax Int @default(0) @map("inbox_read_max")
+  inboxRepliedIds Int[] @default([]) @map("inbox_replied_ids")
+  inboxCheckAfter DateTime? @db.Timestamptz(6) @map("inbox_check_after")
+  enrollment TelegramSelectedEnrollment?
+  invitations TelegramPersonalInvitationCursor?
+  sessionId String @map("session_id") @db.Uuid
+  chatId    String @map("chat_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  session   TelegramSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@id([sessionId, chatId])
+  @@map("telegram_selected_chats")
+}
+
+model PersonIdentity {
+  userId String @map("user_id") @db.Uuid
+  provider String
+  externalId String @map("external_id")
+  personId String @map("person_id") @db.Uuid
+  person Person @relation(fields: [personId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  @@id([userId, provider, externalId])
+  @@index([personId], map: "people_identity_person")
+  @@map("people_identities")
+}
+
+model TelegramBusinessConnection {
+  id String @id
+  telegramSubject String @map("telegram_subject")
+  enabled Boolean
+  revision BigInt
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  invitationMessages TelegramInvitationMessage[]
+  suggestions MeetingSuggestion[]
+  @@map("telegram_business_connections")
+}
+
+model MeetingSuggestion {
+  decisionTriggerId BigInt? @map("decision_trigger_id")
+  decisionWriter String? @map("decision_writer")
+  id String @id @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  connectionId String? @map("connection_id")
+  personalGrantId String? @map("personal_grant_id") @db.Uuid
+  personalGrant TelegramContextCursor? @relation(fields: [personalGrantId], references: [grantId], onDelete: Cascade, onUpdate: NoAction)
+  chatId String @map("chat_id")
+  messageId BigInt @map("message_id")
+  messageDate BigInt @map("message_date")
+  revision BigInt
+  evidenceIds BigInt[] @default([]) @map("evidence_ids")
+  contactName String @map("contact_name")
+  proposedScheduledAt DateTime? @map("proposed_scheduled_at") @db.Timestamptz(3)
+  acceptedScheduledAt DateTime? @map("accepted_scheduled_at") @db.Timestamptz(3)
+  acceptedPersonId String? @map("accepted_person_id") @db.Uuid
+  acceptedPerson Person? @relation(fields: [acceptedPersonId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  title String
+  status String @default("pending")
+  meetingId String? @map("meeting_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  connection TelegramBusinessConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  meeting Meeting? @relation(fields: [meetingId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  @@unique([connectionId, chatId, messageId])
+  @@unique([personalGrantId, chatId, messageId])
+  @@index([userId, chatId, messageId], map: "invitation_by_chat_anchor")
+  @@index([userId, status, createdAt], map: "suggestion_inbox")
+  @@map("meeting_suggestions")
+}
+
+model CalendarPublication {
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(6)
+  meetingId String @id @map("meeting_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  googleSub String @map("google_sub")
+  eventId String @map("event_id")
+  meeting Meeting @relation(fields: [meetingId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  @@unique([meetingId, userId], map: "calendar_publications_meeting_owner")
+  @@unique([userId, googleSub, eventId], map: "calendar_publications_owner_event")
+  @@map("calendar_publications")
+}
+
+model TelegramInvitationMessage {
+  userId String @map("user_id") @db.Uuid
+  connectionId String @map("connection_id")
+  chatId String @map("chat_id")
+  messageId BigInt @map("message_id")
+  messageDate BigInt @map("message_date")
+  sentAt BigInt? @map("sent_at")
+  revision BigInt
+  speaker String
+  content String
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  processed Boolean @default(false)
+  claim String @db.Uuid
+  claimedAt DateTime @default(now()) @map("claimed_at") @db.Timestamptz(6)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  connection TelegramBusinessConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@id([userId, connectionId, chatId, messageId])
+  @@index([expiresAt], map: "invitation_context_expiry")
+  @@map("telegram_invitation_messages")
+}
+
+model AutoPreparation {
+  userId String @map("user_id") @db.Uuid
+  source String
+  account String @default("")
+  externalId String @map("external_id")
+  revision String @default("")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  status String @default("queued")
+  attempts Int @default(0)
+  nextAt DateTime @default(now()) @map("next_at") @db.Timestamptz(6)
+  claim String? @db.Uuid
+  briefingId String? @map("briefing_id") @db.Uuid
+  meetingId String? @map("meeting_id") @db.Uuid
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId,source,account,externalId])
+  @@index([status,nextAt], map: "auto_preparations_due_idx")
+  @@index([meetingId], map: "auto_preparations_meeting_idx")
+  @@map("auto_preparations")
+}
+
+model OpenRouterLimit {
+  id         Int      @id
+  nextAt     DateTime @default(now()) @map("next_at") @db.Timestamptz(6)
+  liveStreak Int      @default(0) @map("live_streak")
+
+  @@map("openrouter_limit")
+}
+
+model OpenRouterWaiter {
+  id        String   @id @db.Uuid
+  live      Boolean
+  joinedAt  DateTime @default(dbgenerated("clock_timestamp()")) @map("joined_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@map("openrouter_waiters")
+}
+
+model ContextScanSchedule {
+  id Int @id
+  nextAt DateTime @map("next_at") @db.Timestamptz(6)
+  @@map("context_scan_schedule")
+}
+
+model KnowledgeItem {
+  notionEditedAt DateTime? @map("notion_edited_at") @db.Timestamptz(6)
+  gmailMailboxId String? @map("gmail_mailbox_id") @db.Uuid
+  gmailMailbox GmailMailbox? @relation(fields:[gmailMailboxId],references:[id],onDelete:Cascade)
+  @@index([gmailMailboxId])
+  callEventId BigInt? @map("call_event_id")
+  callEvent AssistantEvent? @relation(fields:[callEventId],references:[id],onDelete:SetNull)
+  telegramGrantId String? @map("telegram_grant_id") @db.Uuid
+  telegramGrant TelegramContextCursor? @relation(fields:[telegramGrantId],references:[grantId],onDelete:SetNull)
+  telegramMessageId Int? @map("telegram_message_id")
+  contentDigest String? @map("content_digest")
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  kind String
+  title String
+  enabled Boolean @default(true)
+  status String @default("ready")
+  personId String? @map("person_id") @db.Uuid
+  condition String?
+  sourceId String? @map("source_id") @db.Uuid
+  date DateTime? @db.Date
+  connectionId String? @map("connection_id") @db.Uuid
+  pageRef String? @map("page_ref")
+  originKey String? @map("origin_key")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  owner AppUser @relation(fields:[userId], references:[id], onDelete:Cascade)
+  person Person? @relation(fields:[personId], references:[id], onDelete:Cascade)
+  connection McpConnection? @relation(fields:[connectionId], references:[id], onDelete:SetNull)
+  source KnowledgeItem? @relation("DecisionSource",fields:[sourceId],references:[id],onDelete:SetNull)
+  decisions KnowledgeItem[] @relation("DecisionSource")
+  passages KnowledgePassage[]
+  selections MeetingKnowledgeSource[]
+  @@unique([userId,originKey])
+  @@unique([id,userId])
+  @@map("knowledge_items")
+}
+
+model KnowledgePassage {
+  embeddingDimensions Int? @map("embedding_dimensions")
+  embedding Unsupported("vector")?
+  embeddingModel String? @map("embedding_model")
+  embeddingRetryAt DateTime? @map("embedding_retry_at") @db.Timestamptz(6)
+  itemId String @map("item_id") @db.Uuid
+  ordinal Int
+  text String
+  location String?
+  item KnowledgeItem @relation(fields:[itemId],references:[id],onDelete:Cascade)
+  @@id([itemId,ordinal])
+  @@map("knowledge_passages")
+}
+
+model MeetingKnowledgeSource {
+  meetingId String @map("meeting_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  itemId String @map("item_id") @db.Uuid
+  position Int
+  meeting Meeting @relation(fields:[meetingId,userId],references:[id,userId],onDelete:Cascade)
+  item KnowledgeItem @relation(fields:[itemId,userId],references:[id,userId],onDelete:Cascade)
+  @@id([meetingId,itemId])
+  @@unique([meetingId,position])
+  @@index([itemId],map:"meeting_knowledge_item_idx")
+  @@map("meeting_knowledge_sources")
+}
+
+model TelegramPersonalInvitationJob {
+  userId String @map("user_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  messageId Int @map("message_id")
+  nextAt DateTime @default(now()) @map("next_at") @db.Timestamptz(6)
+  attempts Int @default(0)
+  token String? @db.Uuid
+  @@id([userId,sessionId,chatId,messageId])
+  @@index([nextAt],map:"personal_invitation_due")
+  @@map("telegram_personal_invitation_jobs")
+}
+
+model MemoryThread {
+  id         String    @id @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  personId   String?   @map("person_id") @db.Uuid
+  title      String
+  updatedAt  DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  lease      String?   @db.Uuid
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(6)
+  owner      AppUser   @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  person     Person?   @relation(fields: [personId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction)
+  turns      MemoryTurn[]
+  @@index([userId, personId, updatedAt(sort: Desc)], map: "memory_thread_owner_scope")
+  @@map("memory_threads")
+}
+
+model MemoryTurn {
+  seq          BigInt       @id @default(autoincrement())
+  threadId     String       @map("thread_id") @db.Uuid
+  requestId    String       @map("request_id") @db.Uuid
+  question     String
+  claims       Json
+  evidenceRefs Json         @map("evidence_refs")
+  incomplete   Boolean
+  unavailableSources Json   @map("unavailable_sources")
+  thread       MemoryThread @relation(fields: [threadId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@unique([threadId, requestId])
+  @@index([threadId, seq], map: "memory_turn_thread_order")
+  @@map("memory_turns")
+}
+
+model TelegramReplyDraft {
+  id String @id @db.Uuid
+  grantId String @map("grant_id") @db.Uuid
+  personId String @map("person_id") @db.Uuid
+  messageId Int @map("message_id")
+  sourceDigest String @map("source_digest")
+  text String
+  randomId BigInt @unique @map("random_id")
+  dispatchStarted Boolean @default(false) @map("dispatch_started")
+  sent Boolean @default(false)
+  grant TelegramContextCursor @relation(fields:[grantId],references:[grantId],onDelete:Cascade,onUpdate:NoAction)
+  person Person @relation(fields:[personId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  @@unique([grantId,personId,messageId])
+  @@map("telegram_reply_drafts")
+}
+
+model TelegramDialogReadJob {
+  userId String @map("user_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+  cursor String
+  due DateTime? @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  attempts Int @default(0)
+  claim String? @db.Uuid
+  sealed Bytes?
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  session TelegramSession @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  @@id([sessionId,cursor])
+  @@index([due], map: "telegram_dialog_read_due")
+  @@index([expiresAt], map: "telegram_dialog_read_expiry")
+  @@map("telegram_dialog_read_jobs")
+}
+
+model TelegramApiClock {
+  singleton Boolean  @id
+  nextAt    DateTime @map("next_at") @db.Timestamptz(6)
+
+  @@map("telegram_api_clock")
+}
+
+model GmailMailbox {
+  knowledgeEnabled Boolean @default(false)
+  knowledgeDue DateTime @default(now()) @db.Timestamptz(6)
+  knowledgeClaim String? @db.Uuid
+  knowledgePage String?
+  knowledgeHistory String?
+  knowledgeBaseline String?
+  knowledgeFailures Int @default(0)
+  knowledgeItems KnowledgeItem[]
+  @@index([knowledgeEnabled, knowledgeDue])
+  id           String @id @db.Uuid
+  userId       String @unique @db.Uuid
+  user         AppUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  googleSub    String
+  email        String
+  refreshToken String
+  revoked      Boolean @default(false)
+  cursor       String?
+  baseline     String?
+  page         String?
+  scanned      Int @default(0)
+  due          DateTime @default(now()) @db.Timestamptz(6)
+  claim        String? @db.Uuid
+  failures     Int @default(0)
+  messages     GmailMessage[]
+}
+
+model GmailMessage {
+  id        String @id @db.Uuid
+  mailboxId String @db.Uuid
+  mailbox   GmailMailbox @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  source    String
+  thread    String
+  labels    String[]
+  name      String
+  recipient String
+  subject   String
+  preview   String
+  sentAt    DateTime @db.Timestamptz(6)
+  live      Boolean @default(false)
+  handled   Boolean @default(false)
+  draft     GmailDraft?
+  @@unique([mailboxId, source])
+  @@index([mailboxId, sentAt])
+}
+
+model GmailDraft {
+  revision  String?
+  id        String @id @db.Uuid
+  messageId String @unique @db.Uuid
+  message   GmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  recipient String
+  thread    String
+  options   String[]
+  state     String @default("ready")
+  selected  String?
+}
+
+model MeetingTelegramChat {
+  meetingId String @map("meeting_id") @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+  chatId String @map("chat_id")
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chat TelegramSelectedChat @relation(fields: [sessionId, chatId], references: [sessionId, chatId], onDelete: Cascade, onUpdate: NoAction)
+  @@id([meetingId, sessionId, chatId])
+  @@index([sessionId,chatId], map: "meeting_telegram_chats_grant")
+  @@map("meeting_telegram_chats")
+}
+
+model NotionOauthState {
+  completionHash String? @map("completion_hash")
+  sealedGrant String? @map("sealed_grant")
+  userId String @id @map("user_id") @db.Uuid
+  owner AppUser @relation(fields:[userId],references:[id],onDelete:Cascade)
+  stateHash String @unique @map("state_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  claimed Boolean @default(false)
+  @@map("notion_oauth_states")
+}
+
+model NotionConnection {
+  userId String @id @map("user_id") @db.Uuid
+  owner AppUser @relation(fields:[userId],references:[id],onDelete:Cascade)
+  workspaceId String @map("workspace_id") @db.Uuid
+  workspaceName String @map("workspace_name")
+  credentials String
+  lease String? @db.Uuid
+  due DateTime @default(now()) @db.Timestamptz(6)
+  status String @default("pending")
+  syncedAt DateTime? @map("synced_at") @db.Timestamptz(6)
+  @@index([due],map:"notion_sync_due")
+  @@map("notion_connections")
+}

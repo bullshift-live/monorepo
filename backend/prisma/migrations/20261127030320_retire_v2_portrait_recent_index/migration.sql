@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY telegram_portrait_recent_v2;

@@ -1,0 +1,35 @@
+.page {
+  max-width: 30.5rem;
+}
+
+.title {
+  font-size: 1.55rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.3rem;
+  margin-block: 1rem;
+}
+
+.input,
+.submit {
+  font: inherit;
+  padding: 0.65rem;
+  border-radius: 0.4rem;
+}
+
+.input {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+}
+
+.submit {
+  border: 0;
+  background: var(--btn-primary);
+  color: #fff;
+
+  &:disabled {
+    opacity: 0.55;
+  }
+}

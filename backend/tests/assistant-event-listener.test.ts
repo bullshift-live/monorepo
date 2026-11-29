@@ -1,0 +1,55 @@
+import "reflect-metadata";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "pg";
+import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
+import { AssistantEventListener } from "../src/assistant/assistant-event-listener";
+
+test("one LISTEN connection routes wakeups and catches up every local subscription after reconnect", async t => {
+  const original = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "postgresql://tester@localhost/test?schema=custom&connection_limit=2&sslmode=disable";
+  t.after(() => {
+    if (original === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = original;
+  });
+  const clients: Client[] = [];
+  const acknowledge: (() => void)[] = [];
+  let closed = 0;
+  t.mock.method(Client.prototype, "connect", async function(this: Client) { clients.push(this); });
+  t.mock.method(Client.prototype, "query", async (sql: string) => {
+    assert.equal(sql, "LISTEN assistant_session_events; LISTEN meeting_suggestion_events");
+    await new Promise<void>(resolve => acknowledge.push(resolve));
+  });
+  t.mock.method(Client.prototype, "end", async () => { closed++; });
+  const one = "5122f713-3b7a-46c7-a990-72abbdb4eeca";
+  const two = "4e87db0d-a6fc-4146-b7d2-addeeee34f61";
+  const seen: string[] = [];
+  const listener = new AssistantEventListener();
+  t.after(() => listener.onModuleDestroy());
+  listener.subscribe(one, () => seen.push("one"));
+  const unsubscribe = listener.subscribe(two, () => seen.push("two"));
+  listener.subscribeSuggestions(two, () => seen.push("suggestions"));
+  listener.onModuleInit();
+  await turn();
+  assert.equal(clients.length, 1);
+  assert.deepEqual(seen, []);
+  acknowledge.shift()!();
+  await turn();
+  assert.deepEqual(seen.splice(0), ["one", "two", "suggestions"]);
+  clients[0].emit("notification", { channel: "other_channel", payload: one });
+  clients[0].emit("notification", { channel: "assistant_session_events", payload: two });
+  assert.deepEqual(seen.splice(0), ["two"]);
+  clients[0].emit("notification", { channel: "meeting_suggestion_events", payload: two });
+  assert.deepEqual(seen.splice(0), ["suggestions"]);
+  clients[0].emit("error", new Error("lost connection"));
+  clients[0].emit("end");
+  unsubscribe();
+  for (let i=0; !acknowledge.length && i<60; i++) await delay(50);
+  assert.equal(clients.length, 2);
+  assert.equal(closed, 1);
+  acknowledge.shift()!();
+  await turn();
+  assert.deepEqual(seen, ["one", "suggestions"]);
+  await listener.onModuleDestroy();
+  assert.equal(closed, 2);
+});

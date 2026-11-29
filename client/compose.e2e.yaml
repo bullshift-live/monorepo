@@ -1,0 +1,52 @@
+services:
+  client:
+    build: .
+    image: hacaton-e2e-client:local
+    environment:
+      VITE_GOOGLE_CALENDAR_CLIENT_ID: test-calendar-client.apps.googleusercontent.com
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1::5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ../backend
+      target: development
+    image: hacaton-e2e-backend:local
+    environment:
+      DATABASE_URL: postgresql://e2e:e2e@postgres:5432/e2e
+      AUDIO_BACKEND: openrouter
+      OPENROUTER_API_KEY: local-fixture
+      OPENROUTER_BASE_URL: http://provider:8080/v1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      provider:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  postgres:
+    build: ../backend/docker/postgres
+    image: hacaton-e2e-postgres:local
+    environment:
+      POSTGRES_DB: e2e
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "e2e"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  provider:
+    image: node:22-alpine
+    command: ["node", "/tests/provider.mjs"]
+    volumes:
+      - ./tests/fixtures/provider.mjs:/tests/provider.mjs:ro

@@ -1,0 +1,19 @@
+.container, .picker, .remote { display: grid; gap: 8px; min-width: 0; }
+.heading, .row, .choice { display: flex; gap: 10px; align-items: center; }
+.heading { justify-content: space-between; }
+.row, .picker { border: 1px solid #e2e2e2; border-radius: 10px; padding: 8px; }
+.row { padding-left: 12px; }
+.item { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
+.item strong { font-weight: 500; }
+.mark, .kind { background: #f1f1f1; border-radius: 8px; padding: 0 8px; }
+.mark { display: grid; place-content: center; width: 30px; height: 30px; font-size: 10px; font-weight: 700; padding: 0; }
+.kind { color: #474747; font-size: 12px; }
+.row button, .trigger, .remote button { border: 0; border-radius: 10px; background: #f1f1f1; min-height: 40px; padding: 0 14px; }
+.row button { background: transparent; }
+.trigger, .remote button { justify-self: start; }
+.picker { gap: 4px; border-color: #c6c6c6; box-shadow: 0 8px 24px rgb(0 0 0 / 8%); }
+.search, .remote select { min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid #e2e2e2; border-radius: 8px; font: inherit; }
+.choice { min-height: 44px; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.choice:has(:checked) { background: #f7f7f7; }
+.choice input { flex: none; width: 18px; height: 18px; accent-color: #1b1b1b; }
+.remote:has(button) { border-top: 1px solid #e2e2e2; padding-top: 8px; }

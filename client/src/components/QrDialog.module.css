@@ -1,0 +1,19 @@
+.dialog {
+  box-sizing: border-box;
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 20px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  color: #171717;
+  background: white;
+}
+.dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.header button { flex: none; }
+.code { display: block; width: 100%; max-width: 224px; height: auto; margin-inline: auto; }
+.signInCode { display: block; width: 100%; max-width: 336px; height: auto; margin-inline: auto; }
+
+.copyRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.handoffCode { font: 600 1.1rem/1.5 monospace; user-select: all; }
+.remaining { margin: 0; color: var(--color-muted); font-variant-numeric: tabular-nums; }

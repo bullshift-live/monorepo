@@ -1,0 +1,40 @@
+@font-face {
+  font-family: Figtree;
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("./fonts/Figtree.ttf") format("truetype");
+}
+
+:root {
+  touch-action: pan-x pan-y;
+  color-scheme: light;
+  --color-background: #fff;
+  --color-text: #000;
+  --color-border: #e2e2e2;
+  --color-muted: #474747;
+  --color-surface: #f1f1f1;
+  --color-accent: #1b1b1b;
+  --color-on-accent: #fff;
+  --color-green: #d6ebd7;
+  --color-orange: #ffd8c1;
+  /* Buttons: see board V0 Buttons on the Bullshift Mockups canvas. */
+  --btn-radius: 999px;
+  --btn-primary: #3355ff;
+  --btn-primary-hover: #2340e0;
+  --btn-surface: #f3f4f8;
+  --btn-surface-hover: #e3e5ee;
+  --btn-danger: #fdecec;
+  --btn-danger-hover: #f9d7d7;
+  --btn-danger-text: #b42318;
+  --btn-disabled: #e3e5ee;
+  --btn-disabled-text: #6b6b7a;
+  --page-gutter: clamp(1rem, 4.5vw, 4.25rem);
+  font: 0.9375rem / 1.5 Figtree, system-ui, sans-serif;
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+body { margin: 0; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--btn-primary); outline-offset: 2px; }

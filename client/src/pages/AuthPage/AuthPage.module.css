@@ -1,0 +1,18 @@
+.page { box-sizing: border-box; max-width: 32rem; min-height: 100dvh; margin: auto; padding: 48px 20px 32px; display: flex; flex-direction: column; gap: 28px; font-size: 16px; line-height: 24px; }
+.page :is(p, h1, h2) { margin: 0; }
+.brand { font-size: 17px; font-weight: 700; }
+.intro, .field { display: grid; gap: 8px; }
+.intro h1 { font-size: 28px; font-weight: 600; line-height: 36px; }
+.page p:not(.brand) { color: #474747; }
+.form { display: grid; gap: 28px; }
+.field { font-size: 14px; line-height: 20px; }
+.field label { font-weight: 600; }
+.field input { box-sizing: border-box; width: 100%; min-width: 0; height: 64px; border: 1px solid #919191; border-radius: 12px; text-align: center; font: 600 clamp(18px, 6vw, 24px) monospace; letter-spacing: .06em; }
+.field input::placeholder { color: #b5b5b5; }
+.field input:placeholder-shown, .field input:focus { outline: 2px solid #1b1b1b; outline-offset: -2px; }
+.field input[aria-invalid=true] { outline: 2px solid #8a0011; outline-offset: -2px; }
+.field p[role=alert] { color: #8a0011; }
+.form button { min-height: 52px; border: 0; border-radius: var(--btn-radius); background: var(--btn-primary); color: white; font: inherit; font-weight: 600; }
+.form button:disabled { background: var(--btn-disabled); color: var(--btn-disabled-text); cursor: not-allowed; }
+.help { margin-top: auto; border: 1px solid #e2e2e2; border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.help h2 { font-size: 17px; font-weight: 600; }

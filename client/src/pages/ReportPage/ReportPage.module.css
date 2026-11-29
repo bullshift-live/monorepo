@@ -1,0 +1,58 @@
+.page.page {
+  width: 100%;
+  max-width: calc(920px + 2 * clamp(16px, 4vw, 48px));
+  padding: 32px clamp(16px, 4vw, 48px);
+  color: #000;
+  background: #fff;
+  font: 400 14px/22px Figtree, sans-serif;
+  overflow-wrap: anywhere;
+}
+.header, .cardHeader { display: flex; align-items: flex-start; flex-wrap: wrap; justify-content: space-between; gap: 12px 16px; }
+.header { margin-bottom: 24px; }
+.header h1 { font-size: 24px; line-height: 32px; font-weight: 600; margin: 0; }
+.header p { margin: 4px 0 0; color: #474747; }
+.page h2, .page h3 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.stack { display: grid; min-width: 0; gap: 24px; }
+.page textarea, .page input, .page select { font: inherit; color: inherit; box-sizing: border-box; }
+.summaryEditor { display: grid; min-width: 0; }
+.summaryEditor > span, .summaryEditor > textarea {
+  grid-area: 1 / 1; min-width: 0; width: 100%; box-sizing: border-box; margin: 0;
+  padding: 10px 12px; border: 1px solid transparent; border-radius: 8px;
+  font: inherit; font-size: 16px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.summaryEditor > span { visibility: hidden; }
+.summaryEditor > textarea { resize: none; overflow: hidden; background: #fafafa; }
+.summaryEditor > textarea:focus-visible { outline: 2px solid var(--btn-primary); }
+.notice { border-radius: 12px; padding: 12px 16px; margin: 0; background: #f1f1f1; color: #474747; }
+.notice[data-confirmed="true"] { background: #bce0bb; color: #00490b; }
+.card, .stack > section, .page article { display: grid; gap: 12px; min-width: 0; border: 1px solid #e2e2e2; border-radius: 12px; padding: 20px; background: #fff; }
+.page :is(button, a[class]) { min-height: 40px; box-sizing: border-box; border: none; border-radius: var(--btn-radius); padding: 0 18px; font: 600 14px/20px Figtree, sans-serif; cursor: pointer; }
+.page .header > a, .page button:not(.primary) { background: var(--btn-surface); }
+.page .header > a:hover, .page button:not(.primary):hover { background: var(--btn-surface-hover); }
+.page .primary { color: #fff; background: var(--btn-primary); }
+.page .primary:hover { background: var(--btn-primary-hover); }
+.page button:disabled { background: var(--btn-disabled); color: var(--btn-disabled-text); cursor: not-allowed; }
+.card > button { justify-self: start; }
+.cardHeader { align-items: center; }
+.badge { border-radius: 999px; padding: 2px 10px; background: #ffc7a1; color: #622700; font-size: 12px; line-height: 20px; font-weight: 500; }
+.followUp { width: 100%; padding: 10px 12px; border: 1px solid #919191; border-radius: 10px; background: #fff; resize: vertical; }
+.agreements { overflow-x: auto; }
+.agreements table { width: 100%; min-width: 480px; border-collapse: collapse; text-align: left; }
+.agreements th { padding-bottom: 8px; color: #474747; font-weight: 500; }
+.agreements td { border-top: 1px solid #e2e2e2; padding: 6px 8px 6px 0; }
+.agreements td:first-child { width: 52%; }
+.agreements input { width: 100%; min-width: 60px; padding: 4px 0; border: 0; background: transparent; }
+.agreements input:hover { background: #fafafa; }
+.agreements input[type="date"] { min-width: 118px; }
+.page button.remove { min-height: 32px; min-width: 32px; padding: 0 8px; color: #474747; font-size: 18px; background: transparent; }
+.page blockquote { margin: 6px 0; padding-left: 12px; border-left: 3px solid #d4d4d4; }
+.stack section > :is(p, ul) { margin-block: 0; }
+
+.hint p { margin: 0; }
+.evidence { margin-top: 6px; padding-left: 12px; border-left: 3px solid #d4d4d4; }
+.evidence details { margin-top: 2px; color: #474747; font-size: 13px; line-height: 20px; }
+.evidence summary { cursor: pointer; }
+.evidence ul { margin: 4px 0 0; padding-left: 18px; }
+.evidence blockquote { border: 0; padding: 0; }
+
+.reviewActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

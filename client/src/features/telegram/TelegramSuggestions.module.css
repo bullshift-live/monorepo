@@ -1,0 +1,14 @@
+.panel { min-width: 0; padding: 16px 20px; border: 1px solid var(--color-border); border-radius: 12px; }
+.header, .invitation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.header h2 { margin: 0; font-size: 17px; line-height: 24px; }
+.header span, .detail span { color: var(--color-muted); }
+.list { list-style: none; margin: 12px 0 0; padding: 0; }
+.invitation { padding: 12px 0; border-top: 1px solid var(--color-border); }
+.invitation:last-child { padding-bottom: 0; }
+.detail { display: grid; flex: 1 1 210px; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.panel p { margin: 12px 0 0; overflow-wrap: anywhere; }
+.panel > button { margin-top: 12px; }
+@media (max-width: 480px) {
+  .panel { padding: 14px; }
+  .detail { flex-basis: 100%; }
+}

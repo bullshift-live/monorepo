@@ -1,0 +1,37 @@
+.header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-block-end: 1.5rem; }
+.title { font-size: 24px; font-weight: 600; line-height: 32px; margin: 0; }
+.subheading { font-size: 17px; font-weight: 600; line-height: 24px; margin: 0 0 0.65rem; }
+.muted { color: var(--color-muted); margin: 0.25rem 0 0; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.stack { display: grid; gap: 0.8rem; }
+.card { border: 1px solid var(--color-border); border-radius: 12px; padding: 20px; background: var(--color-background); min-width: 0; overflow-wrap: anywhere; }
+.button {
+  display: inline-flex; justify-content: center; align-items: center; min-height: 40px;
+  box-sizing: border-box; border: 1px solid transparent; border-radius: var(--btn-radius);
+  background: var(--btn-surface); color: var(--color-text); padding: 8px 18px; gap: 8px;
+  text-decoration: none; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+  &:hover { background: var(--btn-surface-hover); }
+  &:disabled, &[aria-disabled="true"] { background: var(--btn-disabled); color: var(--btn-disabled-text); border-color: transparent; cursor: not-allowed; }
+}
+.primary {
+  background: var(--btn-primary); color: #fff;
+  &:hover { background: var(--btn-primary-hover); }
+}
+.ghost {
+  background: transparent;
+  &:hover { background: var(--btn-surface); }
+  &:disabled { background: transparent; }
+}
+.danger {
+  background: var(--btn-danger); color: var(--btn-danger-text);
+  &:hover { background: var(--btn-danger-hover); }
+}
+.small { min-height: 32px; padding: 4px 12px; font-size: 0.875rem; }
+.large { min-height: 48px; padding: 10px 24px; font-size: 1rem; }
+@media (pointer: coarse) { .button { min-height: 44px; } .small { min-height: 40px; } }
+.badge { display: inline-flex; border-radius: 2rem; background: var(--color-surface); padding: 0.18rem 0.65rem; font-size: 0.8rem; white-space: nowrap; }
+.ready { background: var(--color-green); }
+.warning { background: var(--color-orange); }
+.field { display: grid; gap: 0.35rem; min-width: 0; }
+.control { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; border: 1px solid var(--color-border); border-radius: 10px; padding: 0.55rem 0.65rem; background: var(--color-background); color: inherit; font: inherit; }
+.error { color: #912119; }

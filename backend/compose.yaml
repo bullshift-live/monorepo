@@ -1,0 +1,58 @@
+services:
+  postgres:
+    build: ./docker/postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-assistant}
+      POSTGRES_USER: ${POSTGRES_USER:-assistant}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-assistant} -d ${POSTGRES_DB:-assistant}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      PORT: 8000
+      WHISPER_BASE_URL: http://whisper:8000/v1
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://assistant:change-me@postgres:5432/assistant?schema=public}
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    volumes:
+      # Keep the previous PGlite volume mounted until its rows are imported into PostgreSQL.
+      - telegram-data:/app/.data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/api/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  whisper:
+    profiles: [whisper]
+    build: ./docker/speaches
+    environment:
+      LOOPBACK_HOST_URL: http://127.0.0.1:8000
+      WHISPER__COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      WHISPER__CPU_THREADS: ${WHISPER_CPU_THREADS:-1}
+      WHISPER__TTL: ${WHISPER_MODEL_TTL:-300}
+    volumes:
+      - whisper-models:/home/ubuntu/.cache/huggingface/hub
+    ports:
+      - "127.0.0.1:${WHISPER_PORT:-8001}:8000"
+    restart: unless-stopped
+
+volumes:
+  whisper-models:
+  postgres-data:
+  telegram-data:

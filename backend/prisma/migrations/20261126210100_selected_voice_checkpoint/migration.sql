@@ -1,0 +1,1 @@
+ALTER TABLE telegram_personal_invitation_cursors ADD COLUMN pending_voice jsonb;

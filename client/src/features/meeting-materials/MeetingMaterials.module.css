@@ -1,0 +1,19 @@
+.attachments { display: grid; gap: 12px; min-width: 0; }
+.section { min-width: 0; border: 0; padding: 0; margin: 0; }
+.section > .materialActions { margin-top: 8px; }
+.material { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 8px 12px; border: 1px solid #e2e2e2; border-radius: 10px; overflow-wrap: anywhere; }
+.fileMark { display: grid; place-content: center; flex: 0 0 30px; height: 30px; background: #f1f1f1; border-radius: 8px; font-size: 10px; font-weight: 700; }
+.materialInfo { flex: 1; display: grid; line-height: 18px; }
+.material button { width: 36px; height: 36px; border: 0; border-radius: 99px; background: transparent; font-size: 16px; }
+.materialActions { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+.attachments .materialActions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); padding: 8px; border-radius: 12px; background: #f5f5f5; }
+.attachments .materialActions button { width: 100%; justify-content: center; border-radius: 8px; background: white; }
+.materialActions button { display: inline-flex; align-items: center; box-sizing: border-box; min-height: 40px; padding: 6px 18px; border: 0; border-radius: var(--btn-radius); background: var(--btn-surface); color: #000; font-weight: 600; cursor: pointer; }
+.materialActions button:hover { background: var(--btn-surface-hover); }
+.materialActions button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #1b1b1b; }
+.attachments > button { justify-self: start; }
+.attachments input { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.link { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
+@media (max-width: 500px) {
+  .link { grid-template-columns: minmax(0,1fr); }
+}

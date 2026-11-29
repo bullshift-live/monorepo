@@ -1,0 +1,67 @@
+.page { padding: 32px clamp(16px, 4vw, 48px); color: #000; font-size: 14px; line-height: 22px; }
+.content { max-width: 720px; margin-inline: auto; }
+.header { display: grid; gap: 4px; margin-bottom: 28px; }
+.header a { justify-self: start; color: #474747; text-decoration: none; }
+.header a:hover { text-decoration: underline; }
+.header h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; }
+.header p, .hint, .goalHint { margin: 0; color: #474747; }
+.fields { display: grid; gap: 28px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.section, .sources fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.section legend, .sources legend { box-sizing: border-box; width: 100%; padding: 0; margin: 0 0 8px; font-weight: 600; }
+.section legend small { float: right; }
+.page small { color: #474747; font-weight: 400; font-size: 12px; }
+.page button, .page summary { color: inherit; font: inherit; cursor: pointer; }
+.types { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 8px; }
+.types button { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; min-height: 64px; border: 1px solid #e2e2e2; border-radius: 12px; text-align: start; background: white; }
+.types button[aria-pressed=true] { background: #f7f7f7; border-color: #1b1b1b; box-shadow: inset 0 0 0 1px #1b1b1b; }
+.types strong, .label { font-weight: 600; }
+.types small { line-height: 16px; }
+.field, .resolve label { display: grid; gap: 6px; min-width: 0; }
+.label { display: flex; justify-content: space-between; gap: 8px; }
+.field input, .field textarea, .schedule input, .goal input, .resolve select {
+  box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; padding: 0 12px;
+  background: white; border: 1px solid #919191; border-radius: 10px; color: #000; font: inherit;
+}
+.field .titleInput { font-size: 16px; }
+.field textarea { padding: 10px 12px; resize: vertical; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; min-height: 44px; padding: 6px 8px; border: 1px solid #919191; border-radius: 10px; }
+.chip, .newPerson { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; min-height: 30px; }
+.chip { padding: 0 4px 0 10px; border-radius: 99px; background: #f1f1f1; }
+.newPerson { flex: 1 1 160px; }
+.chips input, .chips button { min-width: 0; border: 0; color: #000; background: transparent; font: inherit; }
+.chip input { max-width: calc(100% - 26px); font-weight: 500; }
+.newPerson input { width: 100%; }
+.chip button, .newPerson button { width: 24px; height: 24px; flex-shrink: 0; }
+.chips .addPerson { padding: 2px 4px; color: #666; text-align: start; }
+.resolve { margin-top: 6px; overflow-wrap: anywhere; }
+.suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: #474747; font-size: 13px; }
+.suggestions button { max-width: 100%; padding: 2px 10px; min-height: 28px; background: white; border: 1px dashed #919191; border-radius: 99px; color: #000; overflow-wrap: anywhere; }
+.schedule { display: grid; grid-template-columns: minmax(0,1fr) minmax(100px,140px); gap: 8px; }
+.hint, .goalHint { font-size: 13px; }
+.section .hint { margin-top: 6px; }
+.goals { display: grid; gap: 8px; }
+.goal { display: grid; grid-template-columns: 24px minmax(0,1fr) 40px; gap: 8px; align-items: center; }
+.goal span { text-align: center; color: #474747; font-weight: 600; }
+.goal button, .addGoal { background: #f1f1f1; border: 0; border-radius: 10px; }
+.goal button { height: 40px; font-size: 16px; }
+.addGoal { margin: 8px 0 0 32px; min-height: 36px; padding: 0 12px; font-weight: 500; }
+.goalHint { margin: 6px 0 0 32px; }
+.sources legend { width: auto; margin-bottom: 4px; color: #474747; font-size: 13px; font-weight: 400; }
+.sources fieldset > p { margin: 2px 0; color: #474747; font-size: 13px; }
+.sources label { margin-bottom: 6px; padding: 8px 12px; border: 1px solid #e2e2e2; border-radius: 10px; }
+.sources input { accent-color: #1b1b1b; }
+.attachments { display: grid; gap: 8px; min-width: 0; }
+.attachments h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.footer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 0; border-top: 1px solid #e2e2e2; background: white; }
+.footer > :is(a,button) { display: inline-flex; align-items: center; box-sizing: border-box; border: 0; border-radius: var(--btn-radius); background: var(--btn-surface); color: #000; font-weight: 600; min-height: 44px; padding: 6px 18px; cursor: pointer; }
+.footer > :is(a,button):hover { background: var(--btn-surface-hover); }
+.footer button[value=draft] { color: white; background: var(--btn-primary); }
+.footer button[value=draft]:hover { background: var(--btn-primary-hover); }
+.footer button:disabled { background: var(--btn-disabled); color: var(--btn-disabled-text); cursor: not-allowed; }
+.summary { margin-inline-start: auto; align-self: center; }
+.page button:disabled { cursor: default; opacity: .55; }
+@media (max-width: 500px) {
+  .page { padding-top: 24px; }
+  .types { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .footer { position: static; }
+}

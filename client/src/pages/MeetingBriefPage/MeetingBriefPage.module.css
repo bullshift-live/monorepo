@@ -1,0 +1,38 @@
+.page { padding: 32px clamp(16px, 4vw, 48px); color: #000; font-size: 14px; line-height: 22px; }
+.content, .stack { display: grid; gap: 24px; }
+.content { max-width: 920px; margin-inline: auto; overflow-wrap: anywhere; }
+.header { display: grid; gap: 4px; }
+.back { justify-self: start; color: #474747; text-decoration: none; }
+.back:hover { text-decoration: underline; }
+.heading, .prepare { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; }
+.heading h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; }
+.heading p { margin: 4px 0 0; color: #474747; }
+.actions, .footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.button, .primary, .card button {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 40px;
+  padding: 8px 18px; border: 0; border-radius: var(--btn-radius); background: var(--btn-surface); color: #000; text-decoration: none; font: inherit; font-weight: 600; cursor: pointer;
+}
+.primary { background: var(--btn-primary); color: white; }
+.button:hover, .card button:hover { background: var(--btn-surface-hover); }
+.primary:hover { background: var(--btn-primary-hover); }
+.danger { background: var(--btn-danger); color: var(--btn-danger-text); margin-inline-start: auto; }
+.danger:hover { background: var(--btn-danger-hover); }
+.button:disabled, .card button:disabled { background: var(--btn-disabled); color: var(--btn-disabled-text); cursor: not-allowed; }
+.lead { max-width: 680px; margin: 0; font-size: 17px; line-height: 26px; white-space: pre-wrap; }
+.issue { margin: 0; padding: 12px 16px; border-radius: 12px; background: #ffc7a1; color: #622700; }
+.card { min-width: 0; display: grid; gap: 12px; padding: 20px; border: 1px solid #e2e2e2; border-radius: 12px; }
+.card > p, .card ul, .card ol { margin: 0; }
+.card ul, .card ol { display: grid; gap: 8px; padding-inline-start: 20px; }
+.subheading { margin: 0; font-size: 17px; line-height: 24px; font-weight: 600; }
+.prepare { align-items: center; }
+.status, .ready { margin: 0; padding: 3px 10px; color: #1b1b1b; background: #f1f1f1; border-radius: 99px; }
+.ready { background: #bce0bb; color: #00490b; }
+.citation { margin-top: 6px; padding-left: 12px; border-left: 3px solid #d4d4d4; color: #474747; font-size: 13px; }
+.citation summary { cursor: pointer; }
+.citation p { margin: 6px 0; }
+.citation a { color: #000; }
+.footer { padding-top: 16px; border-top: 1px solid #e2e2e2; }
+@media (max-width: 500px) {
+  .page { padding-top: 24px; }
+  .card { padding: 16px; }
+}

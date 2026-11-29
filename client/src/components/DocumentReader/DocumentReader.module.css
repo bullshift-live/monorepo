@@ -1,0 +1,1 @@
+.reader { display: grid; gap: 12px; min-width: 0; max-height: min(52dvh, 30rem); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; }

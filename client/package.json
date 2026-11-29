@@ -1,0 +1,44 @@
+{
+  "name": "bullshift",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "pnpm run typecheck && vite build",
+    "preview": "vite preview",
+    "pack": "npm run build && evenhub pack app.json dist --sdk-ver 0.0.16",
+    "simulate": "node scripts/simulator.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "i18next": "^27.2.9",
+    "jsqr": "1.4.0",
+    "onnxruntime-web": "1.31.1",
+    "qrcode.react": "4.2.0",
+    "react": "19",
+    "react-dom": "19",
+    "react-i18next": "^18.0.3",
+    "react-router-dom": "7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@evenrealities/evenhub-cli": "^0.1.12",
+    "@evenrealities/evenhub-simulator": "^0.7.2",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "@vitejs/plugin-react": "4.7.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8",
+    "vite": "^5.4.0"
+  }
+}
