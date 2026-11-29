@@ -15,14 +15,6 @@ import type { LiveSession } from "./use-live-session"
 
 export function VoiceMeetingPanel({ meeting, glasses, live }: { meeting: Meeting; glasses: Glasses; live: LiveSession }) {
   const { t, i18n } = useTranslation()
-  const { testAvailable,testBusy,testStatus,startTest, events, timeline, ready, error, reconnect, send, phase, ending, calibrating,
-    calibration, accountSaved, busy, ended, message, clock, displayFailed, activate, recordCalibration, stopCalibration, endMeeting } = useMeetingCapture({ meeting, glasses, live })
-  const { latestTurn } = timeline
-  const recording = phase === "recording" && !calibrating
-  const setup = phase === "idle" && !timeline.results.length
-  const feed = <MeetingFeed {...{ timeline, ready, ending, send, meeting }} />
-  const instruction = t("Start once. Speech is sent automatically during pauses while the microphone stays on.")
-  const endButton = <button className={styles.danger} type="button" disabled={busy || phase !== "idle"} onClick={() => void endMeeting()}>{t("End meeting")}</button>
   const readingLanguage = i18n.resolvedLanguage === "ru" ? "ru" : "en"
   const { value: prompt } = useApiResource<{
     language?: "en" | "ru"
@@ -30,6 +22,16 @@ export function VoiceMeetingPanel({ meeting, glasses, live }: { meeting: Meeting
     has_profile: boolean
     can_save_profile: boolean
   }>(`/api/me/speaker-profile/reading-prompt?language=${readingLanguage}`)
+  const { testAvailable,testBusy,testStatus,startTest, events, timeline, ready, error, reconnect, send, phase, ending, calibrating,
+    calibration, accountSaved, busy, ended, message, clock, displayFailed, activate, recordCalibration, stopCalibration, endMeeting } = useMeetingCapture({
+      meeting, glasses, live, hasVoiceProfile: prompt?.has_profile,
+    })
+  const { latestTurn } = timeline
+  const recording = phase === "recording" && !calibrating
+  const setup = phase === "idle" && !timeline.results.length
+  const feed = <MeetingFeed {...{ timeline, ready, ending, send, meeting }} />
+  const instruction = t("Start once. Speech is sent automatically during pauses while the microphone stays on.")
+  const endButton = <button className={styles.danger} type="button" disabled={busy || phase !== "idle"} onClick={() => void endMeeting()}>{t("End meeting")}</button>
   const readingText = (prompt?.language ?? "ru") === readingLanguage ? prompt?.text : undefined
   const [saveToAccount, setSaveToAccount] = useState(false)
   const [editProfile, setEditProfile] = useState(false)

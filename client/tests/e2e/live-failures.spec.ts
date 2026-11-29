@@ -718,6 +718,69 @@ test("long Telegram messages can be read before choosing a reply", async ({page}
   await expect(root).toHaveAttribute("data-mic","on")
 })
 
+for (const locale of [
+  { language: "en", offer: /Swipe up — voice · Double tap — menu/, prompt: /VOICE CALIBRATION[\s\S]*Tomorrow morning[\s\S]*Tap — record voice ·[\s\S]*Double tap — back/,
+    recording: /VOICE CALIBRATION — \d{2}:\d{2}[\s\S]*Tomorrow morning[\s\S]*Tap — save sample ·[\s\S]*Double tap — cancel/,
+    retry: /Swipe up — try again/, saved: /Voice calibrated[\s\S]*Tap — start meeting/, stop: "Stop listening" },
+  { language: "ru", offer: /Вверх — голос · Дважды — меню/, prompt: /НАСТРОЙКА ГОЛОСА[\s\S]*Завтра утром[\s\S]*Нажать — записать голос ·[\s\S]*Дважды — назад/,
+    recording: /НАСТРОЙКА ГОЛОСА — \d{2}:\d{2}[\s\S]*Завтра утром[\s\S]*Нажать — сохранить образец ·[\s\S]*Дважды — отменить/,
+    retry: /Вверх — повторить настройку/, saved: /Образец голоса сохранён[\s\S]*Нажать — начать встречу/, stop: "Остановить прослушивание" },
+]) {
+  test(`the lens can open, cancel, reopen and record voice setup in ${locale.language}`, async ({page}) => {
+    await mockMeeting(page, {deviceStatus: true})
+    const audio = await mockAudioSocket(page)
+    await page.addInitScript(language => localStorage.setItem("workspace.interface-language", language), locale.language)
+    let sample: { sample_rate: number; audio: string; save_to_account?: boolean } | undefined
+    await page.route("**/speaker-calibration", async route => {
+      const payload = route.request().postDataJSON()
+      sample = payload
+      await route.fulfill({json: {type: "speaker.calibrated", request_id: payload.request_id}})
+    })
+    const gesture = (detail: number) => page.evaluate(
+      detail => window.dispatchEvent(new CustomEvent("glasses-gesture", {detail})), detail,
+    )
+    const fillSample = () => page.evaluate(
+      () => window.dispatchEvent(new CustomEvent("glasses-pcm", {detail: new Uint8Array(64000)})),
+    )
+    const lens = page.locator("html")
+    await page.goto("/?simulator=1#/meetings/test/live")
+    await expect(lens).toHaveAttribute("data-lens", locale.offer)
+    await gesture(1)
+    await expect(lens).toHaveAttribute("data-lens", locale.prompt)
+    await expect(lens).not.toHaveAttribute("data-mic", "on")
+    await gesture(9)
+    await expect(lens).toHaveAttribute("data-lens", locale.offer)
+    await gesture(1)
+    await gesture(0)
+    await expect(lens).toHaveAttribute("data-mic", "on")
+    await expect(lens).toHaveAttribute("data-lens", locale.recording)
+    await fillSample()
+    await gesture(9)
+    await expect(lens).toHaveAttribute("data-mic", "off")
+    await expect(lens).toHaveAttribute("data-lens", locale.offer)
+    expect(sample).toBeUndefined()
+    await gesture(1)
+    await gesture(0)
+    await expect(lens).toHaveAttribute("data-mic", "on")
+    await gesture(0)
+    await expect(lens).toHaveAttribute("data-lens", locale.retry)
+    expect(sample).toBeUndefined()
+    await gesture(1)
+    await gesture(0)
+    await expect(lens).toHaveAttribute("data-mic", "on")
+    await expect(lens).toHaveAttribute("data-lens", locale.recording)
+    await fillSample()
+    await gesture(0)
+    await expect(lens).toHaveAttribute("data-lens", locale.saved)
+    expect(sample?.sample_rate).toBe(16000)
+    expect(Buffer.from(sample?.audio ?? "", "base64").length).toBeGreaterThanOrEqual(32000)
+    expect(sample?.save_to_account).toBeUndefined()
+    expect(audio.commits).toBe(0)
+    await gesture(0)
+    await expect(page.getByRole("button", {name: locale.stop})).toBeEnabled()
+  })
+}
+
 test("voice setup displays the reading prompt and stops calibration after one minute", async ({page}) => {
   await mockMeeting(page,{deviceStatus:true})
   await mockAudioSocket(page)
@@ -946,7 +1009,7 @@ for (const mode of ["ready", "recording", "paused gesture", "paused action"]) {
     await page.goto("/?simulator=1#/meetings/test/live")
     const html=page.locator("html")
     const gesture=(detail:number)=>page.evaluate(detail=>window.dispatchEvent(new CustomEvent("glasses-gesture",{detail})),detail)
-    await expect(html).toHaveAttribute("data-lens",/Double tap · Main menu/)
+    await expect(html).toHaveAttribute("data-lens",/Tell participants · Tap — start[\s\S]*Double tap — (?:main )?menu/)
     if (mode !== "ready") {
       await page.getByRole("button",{name:"Start recording"}).click()
       await expect(html).toHaveAttribute("data-mic","on")

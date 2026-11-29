@@ -34,7 +34,9 @@ function actionIndex(choices: Choice[], selection: Choice | "", menu: Menu) {
   return selection && index < 0 && menu === "actions" ? choices.indexOf("Return to listening") : Math.max(0, index)
 }
 
-export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting; glasses: Glasses; live: LiveSession }) {
+export function useMeetingCapture({ meeting, glasses, live, hasVoiceProfile }: {
+  meeting: Meeting; glasses: Glasses; live: LiveSession; hasVoiceProfile?: boolean
+}) {
   const { t } = useTranslation()
   const { refresh } = useWorkspace()
   const { token, api } = useAccount()
@@ -52,6 +54,7 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const [seconds, setSeconds] = useState(0)
   const [accountSaved, setAccountSaved] = useState(false)
   const [calibration, setCalibration] = useState(false)
+  const [voiceSetup, setVoiceSetup] = useState(false)
   const [displayFailed, setDisplayFailed] = useState(false)
   const [ending, setEnding] = useState(false)
   const [displayRevision, redraw] = useState(0)
@@ -63,6 +66,9 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const busy = phase === "starting" || phase === "stopping" || ending
   const clock = [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, "0")).join(":")
   const calibrating = calibration && !ended && phase !== "idle"
+  const calibrationSaved = status.message === "Voice calibrated" || status.message === "Voice saved for future meetings"
+  const offerVoiceRetry = ready && !busy && calibration && !calibrationSaved && phase === "idle"
+  const offerVoiceSetup = ready && !busy && !hasVoiceProfile && !accountSaved && !calibration && menu === "listening" && phase === "idle"
   const { replies, state: notifications } = useG2Replies(phase === "recording" && !calibrating, inboxSince)
   const inboxActive = menu === "listening" && phase === "recording" && !calibrating &&
     notifications.items.length > 0 && notifications.stage !== "deferred"
@@ -119,8 +125,14 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const hintLabel = hint?.hint && t(categoryLabels[hint.hint.type] ?? "HINT")
   const hintCaption = hintLabel && fitLensLine([hintLabel, sourceName].filter(Boolean).join(" · "), 500, hintTextWidth)
   const recordingHint = [hintCaption, hintBody].filter(Boolean).join("\n")
+  const sampleText = t("Tomorrow morning I will check the delivery time, call my colleague and confirm where we should meet.")
+  const goals = meeting.goals.map((goal, index) => `${index + 1}. ${goal}`).join("\n")
   const { heading, body, footer } = ended ? lensScreen(t("MEETING ENDED"), meeting.title, clock)
     : phase === "mic-error" ? lensScreen(t("REC?"), t("Microphone stop unconfirmed"), t("Press to retry"))
+    : voiceSetup && phase === "idle" ? lensScreen(t("VOICE CALIBRATION"), sampleText,
+      t("Tap — record voice") + " ·\n" + t("Double tap — back"))
+    : voiceSetup && calibrating && phase === "recording" ? lensScreen(`${t("VOICE CALIBRATION")} — ${clock}`, sampleText,
+      t("Tap — save sample") + " ·\n" + t("Double tap — cancel"))
     : calibrating ? lensScreen(t("VOICE CALIBRATION"), phase === "recording" ? t("Speak in your normal voice") + " · " + clock + " / 01:00" : message,
       phase === "recording" ? t("Press to save sample") : undefined)
     : hint ? lensScreen(phase === "recording" ? `${t("LISTENING · REC")}  ${clock}`
@@ -130,9 +142,10 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
     : phase === "recording" ? lensScreen(`${t("LISTENING · REC")}  ${clock}`, meeting.title, t("Tap to pause · Swipe for actions · Double tap for home"))
     : phase === "retry" ? lensScreen(`${t("NOT LISTENING")}  ${clock}`, t("Connection interrupted"), t("Press to retry delivery"))
     : busy ? lensScreen(phase === "starting" ? t("CONNECTING") : ending ? t("ENDING MEETING") : t("PROCESSING AUDIO"), meeting.title)
-    : calibration ? lensScreen(t("VOICE CALIBRATION"), message, t("Press to record meeting"))
-    : lensScreen(`${t("READY")} · ${meeting.title}`, meeting.goals.map((goal, index) => `${index + 1}. ${goal}`).join("\n"),
-      t("Tell participants · Tap to start") + "\n" + t("Double tap · Main menu"))
+    : calibration ? lensScreen(t("VOICE CALIBRATION"), message,
+      [t("Tap — start meeting"), offerVoiceRetry && t("Swipe up — try again")].filter(Boolean).join(" ·\n"))
+    : lensScreen(`${t("READY")} — ${meeting.title}`, goals,
+      t("Tell participants · Tap — start") + "\n" + t(offerVoiceSetup ? "Swipe up — voice · Double tap — menu" : "Double tap — main menu"))
 
   const test = useRef<AudioTestCapture | undefined>(undefined)
   const testLifetime = useRef<AbortSignal | undefined>(undefined)
@@ -188,6 +201,7 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
         if (!ready || !session.current) return
         setDisplayFailed(false)
         showMenu("listening")
+        setVoiceSetup(false)
         setCalibration(false)
         setSeconds(0)
         void capture.start()
@@ -253,6 +267,15 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   })
 
   const onGlassesInput = useEffectEvent((input: GlassesInput) => {
+    if (voiceSetup && phase === "idle") {
+      if (input === "tap") recordCalibration()
+      if (input === "double-tap") setVoiceSetup(false)
+      return
+    }
+    if (voiceSetup && input === "double-tap") {
+      void captureRef.current?.cancel()
+      return
+    }
     if (reading && reader.handle(input)) {
       if (input === "double-tap" && notifications.items.length) replies.deferCard()
       return
@@ -274,6 +297,10 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
       return
     }
     if (input === "up" || input === "down") {
+      if (input === "up" && (offerVoiceSetup || offerVoiceRetry)) {
+        setVoiceSetup(true)
+        return
+      }
       const step = input === "up" ? -1 : 1
       setNavigation(current => {
         if (current.menu === "listening" && !calibrating && phase === "recording") {
@@ -312,6 +339,13 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
       if (phase !== previousPhase) closeReader()
       previousPhase = phase
       if (phase === "stopping") showMenu("pause")
+      if (phase === "idle") {
+        setVoiceSetup(false)
+        if (message === "Recording cancelled") {
+          setCalibration(false)
+          showMenu("listening")
+        }
+      }
       if (message === "Voice saved for future meetings") setAccountSaved(true)
       setStatus({ phase, message })
       if (phase === "idle" || phase === "closed") finishTestEvent()
