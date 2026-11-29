@@ -3,6 +3,8 @@ import { type CalendarBriefingScope, sameCalendarScope } from "./calendar-prepar
 import { ConflictException, Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Prisma, type MeetingBriefing } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { assistantLanguage, isSupportedLanguage } from "../auth/assistant-language";
+import { observeStage, type StageOutcome } from "../common/metrics";
 import { operationLogFields, runWithOperation } from "../common/operation-context";
 import { uuidField } from "../common/validation";
 import { DatabaseService } from "../database/database.service";
@@ -62,8 +64,9 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
           if (!held.length) throw new ConflictException("Automatic preparation was superseded");
         }
         let scope = options?.calendarScope ? await options.calendarScope(tx) : null;
-        const [meeting] = await tx.$queryRaw<{ status: string; origin_key: string | null; restricted: boolean }[]>`
-          SELECT status,origin_key,(preparation_scope IS NOT NULL OR EXISTS
+        const [meeting] = await tx.$queryRaw<{ status: string; origin_key: string | null; language: string; preferences: unknown; restricted: boolean }[]>`
+          SELECT status,origin_key,language,(SELECT preferences FROM app_users WHERE id=meetings.user_id) AS preferences,
+            (preparation_scope IS NOT NULL OR EXISTS
             (SELECT 1 FROM auto_preparations j WHERE j.meeting_id=meetings.id) OR EXISTS
             (SELECT 1 FROM calendar_publications p WHERE p.meeting_id=meetings.id)) AS restricted FROM meetings WHERE "id" = ${meetingId}::uuid AND "user_id" = ${userId}::uuid FOR UPDATE
         `;
@@ -76,8 +79,13 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
         const sameScope = existing && sameCalendarScope(existing.calendarScope, scope);
         if (fromSource && meeting.status !== "draft") throw new ConflictException("Only a draft meeting can be prepared from this source");
         const processing = existing?.status === "processing" && existing.updatedAt.getTime() > Date.now() - LEASE_MS;
+        const payload = existing?.payload;
+        const storedLanguage = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.output_language : null;
+        // Older briefs used the meeting language and did not record it in the payload.
+        const existingLanguage = isSupportedLanguage(storedLanguage) ? storedLanguage : meeting.language;
+        const reuseReady = fromSource && existing?.status === "ready" && existingLanguage === assistantLanguage(meeting.preferences);
         let result = existing;
-        if (!result || !sameScope || !(processing || result.status === "queued" || (fromSource && result.status === "ready"))) {
+        if (!result || !sameScope || !(processing || result.status === "queued" || reuseReady)) {
           const id = randomUUID();
           result = await tx.meetingBriefing.upsert({
             where: { meetingId },
@@ -163,14 +171,16 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processJob(job: { id: string; meeting_id: string; calendar_scope: CalendarBriefingScope | null }) {
-
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(GENERATION_TIMEOUT_MS)]);
     const where = { id: job.id, status: "processing" };
+    const startedAt = Date.now();
+    let outcome: StageOutcome = "skipped";
     try {
       signal.throwIfAborted();
       const meeting = await this.database.meeting.findUniqueOrThrow({
         where: { id: job.meeting_id },
-        select: { id: true, userId: true, personId: true, title: true, type: true, userRole: true, instructions: true, language: true, goals: true },
+        select: { id: true, userId: true, personId: true, title: true, type: true, userRole: true, instructions: true, language: true, goals: true,
+          user: { select: { preferences: true } } },
       });
       const query = meetingSearchText(meeting.title, meeting.goals);
       const retrievalDeadline = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
@@ -193,7 +203,8 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
       });
       if (notes === null) return;
       const authorized = await this.knowledge?.authorized(meeting.userId, meeting.id, knowledge ?? [], retrievalDeadline);
-      const context = briefingContext(meeting, sources, materials, memory, notes, authorized);
+      const outputLanguage = assistantLanguage(meeting.user.preferences);
+      const context = briefingContext({ ...meeting, outputLanguage }, sources, materials, memory, notes, authorized);
       let output = "";
       for await (const event of this.model.complete(context.input, {
         model: "", systemPrompt: briefingPrompt, conversation: [],
@@ -207,16 +218,23 @@ export class MeetingBriefingService implements OnModuleInit, OnModuleDestroy {
       const verified = new Set(authorized?.map(hit => hit.item_id));
       const revisions = new Map(knowledge?.filter(hit => verified.has(hit.item_id)).map(hit => [hit.item_id,hit.revision ?? null]));
       const versions = Array.from(revisions, ([item_id, revision]) => ({ item_id, revision }));
-      const payload = versions.length ? { ...briefing, knowledge_versions: versions } : briefing;
-      await this.database.meetingBriefing.updateMany({
+      const payload = { ...briefing, output_language: outputLanguage, ...(versions.length && { knowledge_versions: versions }) };
+      const stored = await this.database.meetingBriefing.updateMany({
         where: { ...where, updatedAt: { gt: new Date(Date.now() - LEASE_MS) } },
         data: { status: "ready", payload: JSON.parse(JSON.stringify(payload)) as Prisma.InputJsonValue },
       });
+      if (stored.count) outcome = "ok";
     } catch {
-      if (!this.shutdown.signal.aborted) this.logger.warn({ event: "briefing_failed", ...operationLogFields() });
+      outcome = this.shutdown.signal.aborted ? "skipped" : signal.aborted ? "timeout" : "error";
       await this.database.meetingBriefing.updateMany({ where, data: {
         status: "failed", error: GENERATION_ERROR,
       } });
+    } finally {
+      const duration_ms = Date.now() - startedAt;
+      observeStage("briefing_generation", outcome, duration_ms);
+      const event = { event: "briefing_generation", outcome, duration_ms, ...operationLogFields() };
+      if (outcome === "error" || outcome === "timeout") this.logger.warn(event);
+      else this.logger.debug(event);
     }
   }
 }

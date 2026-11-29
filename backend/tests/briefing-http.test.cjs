@@ -14,6 +14,7 @@ test("briefing routes deduplicate preparation, preserve source status, and allow
   const { AuthService } = require("../dist/auth/auth.service");
   const { DatabaseService } = require("../dist/database/database.service");
   const { OpenRouterService } = require("../dist/llm/openrouter.service");
+  const { backendRegistry } = require("../dist/common/metrics");
   const { MeetingMcpContextService } = require("../dist/mcp/meeting-mcp-context.service");
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   const db = app.get(DatabaseService);
@@ -154,6 +155,9 @@ test("briefing routes deduplicate preparation, preserve source status, and allow
     invalid = false;
     assert.equal((await request("POST", "prepare")).status, 202);
     assert.equal((await waitForStatus("ready")).briefing.key_arguments.length, 1);
+    const metrics = await backendRegistry.metrics();
+    assert.match(metrics, /voice_backend_stage_attempts_total\{stage="briefing_generation",outcome="ok"\} 2\n/);
+    assert.match(metrics, /voice_backend_stage_attempts_total\{stage="briefing_generation",outcome="error"\} 1\n/);
   } finally {
     release();
     try { await db.appUser.deleteMany({ where: { id: { in: userIds } } }); }

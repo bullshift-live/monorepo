@@ -2,6 +2,8 @@ import { KnowledgeService } from "../knowledge/knowledge.service";
 import { readableBriefing } from "../knowledge/decision-evidence";
 import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { Prisma, type MeetingReport } from "@prisma/client";
+import { assistantLanguage } from "../auth/assistant-language";
+import { observeStage, type StageOutcome } from "../common/metrics";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { operationLogFields, runWithOperation } from "../common/operation-context";
@@ -189,15 +191,17 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
   async followUp(userId: string, id: string) {
     const meetingId = uuidField(id, "meeting_id");
     const row = await this.database.meeting.findFirst({
-      where: { id: meetingId, userId }, select: { title: true, language: true, report: true },
+      where: { id: meetingId, userId }, select: { title: true, report: true, user: { select: { preferences: true } } },
     });
     if (!row) throw new NotFoundException("Meeting not found");
     const report = this.readyReport(row.report);
     const prompt = JSON.stringify({
-      title: row.title, language: row.language, summary: report.summary,
+      title: row.title, output_language: assistantLanguage(row.user.preferences), summary: report.summary,
       commitments: report.commitments.map(({ who, what, due_date }) => ({ who, what, due_date })),
     });
     const signal = AbortSignal.timeout(30_000);
+    const startedAt = Date.now();
+    let outcome: StageOutcome = "error";
     try {
       let draft = "";
       for await (const event of this.model.complete(prompt, {
@@ -211,9 +215,15 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
       }
       signal.throwIfAborted();
       if (!draft.trim()) throw new Error("Empty follow-up");
+      outcome = "ok";
       return { meeting_id: meetingId, follow_up_draft: draft.trim() };
     } catch {
+      if (signal.aborted) outcome = "timeout";
       throw new BadGatewayException("Failed to prepare the email draft");
+    } finally {
+      const duration_ms = Date.now() - startedAt;
+      observeStage("meeting_follow_up_generation", outcome, duration_ms);
+      this.logger.debug({ event: "meeting_follow_up_generation", outcome, duration_ms, ...operationLogFields() });
     }
   }
 
@@ -282,11 +292,13 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(TIMEOUT_MS)]);
     const startedAt = Date.now();
     let llmMs = 0;
+    let outcome: StageOutcome = "skipped";
     try {
       await this.database.meeting.updateMany({ where: { id: job.meeting_id, status: "ending" }, data: { status: "ended" } });
       const meeting = await this.database.meeting.findUniqueOrThrow({
         where: { id: job.meeting_id },
         select: { title: true, language: true, goals: true, retainTranscript: true, userId: true,
+          user: { select: { preferences: true } },
           person: { select: { id: true, name: true, userId: true } },
           additionalParticipants: { select: { person: { select: { id: true, name: true, userId: true } } } },
           briefing: { select: { payload: true } } },
@@ -296,12 +308,13 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
       const briefingSources = (briefing as { sources?: unknown } | null)?.sources;
       const participants = [meeting.person, ...meeting.additionalParticipants.map(p => p.person)]
         .flatMap(p => p?.userId === meeting.userId ? [{ id: p.id, name: p.name }] : []);
-      const context = reportContext({ ...meeting, ...evidence, briefingSources, participants });
+      const outputLanguage = assistantLanguage(meeting.user.preferences);
+      const context = reportContext({ ...meeting, ...evidence, briefingSources, participants, outputLanguage });
       signal.throwIfAborted();
       let output: string;
       if (!context.excerpts.items.length) {
         output = JSON.stringify({
-          summary: meeting.language === "en" ? "No remarks were recorded." : "Встреча завершена без записанных реплик.",
+          summary: outputLanguage === "en" ? "No remarks were recorded." : "Встреча завершена без записанных реплик.",
           commitments: [], disputed_points: [], goal_statuses: [], follow_up_draft: "", counterparty_behavior_observations: "",
         });
       } else {
@@ -318,16 +331,17 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
       }
       signal.throwIfAborted();
       const report = parseReport(output, context);
-      await this.database.$transaction(async (tx) => {
+      const persisted = await this.database.$transaction(async (tx) => {
         const locked = await tx.$queryRaw<{ id: string }[]>`
           SELECT "id" FROM "meetings" WHERE "id"=${job.meeting_id}::uuid FOR UPDATE
         `;
-        if (!locked.length) return;
+        if (!locked.length) return false;
         const stored = await tx.meetingReport.updateMany({
           where: { ...where, updatedAt: { gt: new Date(Date.now() - REPORT_PROCESSING_LEASE_MS) } },
           data: { status: "ready", payload: this.json(report) },
         });
-        if (!stored.count || meeting.retainTranscript) return;
+        if (!stored.count) return false;
+        if (meeting.retainTranscript) return true;
         await tx.$executeRaw`
           UPDATE "assistant_events" e SET "payload"=(e."payload"-'transcript'-'segments') || '{"redacted":true}'::jsonb
           FROM "assistant_sessions" s
@@ -335,20 +349,26 @@ export class MeetingReportService implements OnModuleInit, OnModuleDestroy {
             AND (e."payload" ? 'transcript' OR e."payload" ? 'segments')
         `;
         await tx.assistantTurnEmbedding.deleteMany({ where: { session: { meetingId: job.meeting_id } } });
+        return true;
       });
+      if (persisted) outcome = "ok";
       this.logger.log({
         event: "report_timed",
+        outcome,
         meeting_id: job.meeting_id,
         llm_ms: llmMs,
         total_ms: Date.now() - startedAt,
         ...operationLogFields(),
       });
     } catch {
-      if (!this.shutdown.signal.aborted) this.logger.warn({ event: "report_failed", ...operationLogFields() });
       const cancelled = this.shutdown.signal.aborted;
+      outcome = cancelled ? "retry" : signal.aborted ? "timeout" : "error";
+      if (!cancelled) this.logger.warn({ event: "report_failed", outcome, duration_ms: Date.now() - startedAt, ...operationLogFields() });
       await this.database.meetingReport.updateMany({ where, data: {
         status: cancelled ? "queued" : "failed", error: cancelled ? null : REPORT_ERROR,
       } });
+    } finally {
+      observeStage("meeting_report_generation", outcome, Date.now() - startedAt);
     }
   }
 

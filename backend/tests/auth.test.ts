@@ -97,3 +97,29 @@ test("legacy account preferences are complete on login, refresh and partial upda
     await db.$disconnect();
   }
 });
+
+test("assistant language persists separately from conversation language", async () => {
+  const db = new DatabaseService();
+  const auth = new AuthService(db);
+  const id = randomUUID();
+  try {
+    await db.appUser.create({ data: { id, name: "Bilingual", preferences: { language: "ru" } } });
+
+    const saved = await auth.updatePreferences(id, { assistant_language: "en" });
+    assert.equal(saved.assistant_language, "en");
+    assert.equal(saved.language, "ru");
+
+    await auth.updatePreferences(id, { language: "en" });
+    await auth.updatePreferences(id, { language: "ru" });
+    const { preferences } = await auth.me(id);
+    assert.equal(preferences.assistant_language, "en");
+    assert.equal(preferences.language, "ru");
+    await assert.rejects(auth.updatePreferences(id, { assistant_language: "fr" }),
+      (error: unknown) => error instanceof HttpException && error.getStatus() === 400);
+    assert.equal((await auth.updatePreferences(id, { assistant_language: null })).assistant_language, undefined);
+    assert.equal((await auth.me(id)).preferences.assistant_language, undefined);
+  } finally {
+    await db.appUser.deleteMany({ where: { id } });
+    await db.$disconnect();
+  }
+});

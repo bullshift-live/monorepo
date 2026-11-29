@@ -1,6 +1,7 @@
 import { Counter, Histogram, Registry } from "prom-client";
 
-export type Stage = "short_context_resolution" | "telegram_credential_read" | "meeting_guest_reference" | "telegram_group_voice_enrollment" | "scribe_reference" | "live_audio_test_write" | "live_speaker_match" | "short_owner_resolution" | "owner_voice_profile_save" | "telegram_notification_generation" | "telegram_group_notification" | "telegram_voice_transcription" | "account_preference_defaults" | "transcript_annotation" | "voice_calibration" | "telegram_voice_enrollment" | "telegram_api_admission" | "telegram_integration_read" | "transcription" | "telegram_notification_options" | "telegram_notification_reply";
+export type Stage = "short_context_resolution" | "telegram_credential_read" | "meeting_guest_reference" | "telegram_group_voice_enrollment" | "scribe_reference" | "live_audio_test_write" | "live_speaker_match" | "short_owner_resolution" | "owner_voice_profile_save" | "telegram_notification_generation" | "telegram_group_notification" | "telegram_voice_transcription" | "account_preference_defaults" | "transcript_annotation" | "voice_calibration" | "telegram_voice_enrollment" | "telegram_api_admission" | "telegram_integration_read" | "transcription" | "telegram_notification_options" | "telegram_notification_reply"
+  | "briefing_generation" | "meeting_hint_generation" | "meeting_report_generation" | "meeting_follow_up_generation";
 export type StageOutcome = "ok" | "retry" | "skipped" | "error" | "timeout";
 
 // Register only this service's instruments. A future exporter can scrape this registry.

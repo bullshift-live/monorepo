@@ -7,6 +7,7 @@ import { observeStage } from "../common/metrics";
 import { operationLogFields } from "../common/operation-context";
 import { timeZoneField } from "../common/date-time";
 import { verifyTelegramInitData } from "./telegram-init-data";
+import { isSupportedLanguage } from "./assistant-language";
 import type { Preferences, Principal, VerifiedIdentity } from "./auth.types";
 
 type UserRow = { id: string; email: string | null; name: string; preferences: Prisma.JsonValue };
@@ -21,14 +22,15 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   private completePreferences(value: Prisma.JsonValue): Preferences {
-    const raw = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    const { assistant_language, ...raw } =
+      value && typeof value === "object" && !Array.isArray(value) ? value : {};
     const language = raw.language;
     const frequency = raw.hint_frequency;
     const hints = raw.hint_types;
     const validHints = Array.isArray(hints) && hints.every((hint): hint is string =>
       typeof hint === "string" && defaultPreferences.hint_types.includes(hint));
     const validFrequency = frequency === "rare" || frequency === "normal" || frequency === "on_demand";
-    const validLanguage = language === "ru" || language === "en";
+    const validLanguage = isSupportedLanguage(language);
     if (!validLanguage || !validFrequency || !validHints || typeof raw.retain_transcript !== "boolean") {
       observeStage("account_preference_defaults", "ok");
       this.logger.debug({event:"account_preference_defaults", outcome:"ok", ...operationLogFields()});
@@ -36,6 +38,7 @@ export class AuthService {
     return {
       ...raw,
       language: validLanguage ? language : defaultPreferences.language,
+      ...(isSupportedLanguage(assistant_language) ? { assistant_language } : {}),
       hint_frequency: validFrequency ? frequency : defaultPreferences.hint_frequency,
       hint_types: validHints ? hints : [...defaultPreferences.hint_types],
       retain_transcript: typeof raw.retain_transcript === "boolean" ? raw.retain_transcript : defaultPreferences.retain_transcript,
@@ -146,10 +149,12 @@ export class AuthService {
 
   async updatePreferences(userId: string, raw: unknown) {
     const body = record(raw);
-    const allowed = ["language", "hint_frequency", "hint_types", "retain_transcript", "time_zone", "default_meeting_source_ids"];
+    const allowed = ["language", "assistant_language", "hint_frequency", "hint_types", "retain_transcript", "time_zone", "default_meeting_source_ids"];
     if (!Object.keys(body).length || Object.keys(body).some((key) => !allowed.includes(key)))
       throw new BadRequestException("Unknown or missing settings");
-    if (body.language !== undefined && !["ru", "en"].includes(body.language as string)) throw new BadRequestException("language: ru or en");
+    if (body.language !== undefined && !isSupportedLanguage(body.language)) throw new BadRequestException("language: ru or en");
+    if (body.assistant_language !== undefined && body.assistant_language !== null && !isSupportedLanguage(body.assistant_language))
+      throw new BadRequestException("assistant_language: ru, en or null");
     if (body.hint_frequency !== undefined && !["rare", "normal", "on_demand"].includes(body.hint_frequency as string)) throw new BadRequestException("hint_frequency: rare, normal or on_demand");
     if (body.hint_types !== undefined && (!Array.isArray(body.hint_types) || body.hint_types.length > 5 ||
       body.hint_types.some((type) => !["fact_check", "question", "goal", "tactic", "progress"].includes(type))))

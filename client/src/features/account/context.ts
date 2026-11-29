@@ -2,6 +2,7 @@ import { createContext, useContext } from "react"
 
 export type Preferences = {
   language: "en" | "ru"
+  assistant_language?: "en" | "ru" | null
   hint_frequency: "rare" | "normal" | "on_demand"
   hint_types: string[]
   retain_transcript: boolean

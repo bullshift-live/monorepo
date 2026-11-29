@@ -22,6 +22,7 @@ export type Preferences = {
   default_meeting_source_ids?: string[];
   time_zone?: string | null;
   language: "ru" | "en";
+  assistant_language?: "ru" | "en";
   hint_frequency: "rare" | "normal" | "on_demand";
   hint_types: string[];
   retain_transcript: boolean;

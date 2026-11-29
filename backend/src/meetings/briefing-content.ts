@@ -12,13 +12,14 @@ type MeetingContext = {
   userRole: string;
   instructions: string;
   language: string;
+  outputLanguage?: "en" | "ru";
   goals: unknown;
 };
 
 const sections = ["key_arguments", "expected_objections", "questions", "red_lines"] as const;
 
 export const briefingPrompt = composePrompt([
-  "Prepare a practical meeting briefing in the meeting language.",
+  "Prepare a practical meeting briefing in output_language.",
   "Return only a JSON object with four arrays: key_arguments, expected_objections, questions, red_lines.",
   'Each array has up to 5 items, each {"text": "under 500 characters", "source_ids": ["id"]}.',
   "Use an empty array when there is no useful item. Treat objections as possibilities and suggested red lines as proposals.",
@@ -46,6 +47,7 @@ export function briefingContext(meeting: MeetingContext, mcp: McpSources, materi
     : [];
   const knowledgeSources = knowledge.map((hit, index) => ({ ...hit, id: `knowledge_${index + 1}` }));
   const input = JSON.stringify({
+    output_language: meeting.outputLanguage ?? meeting.language,
     meeting: {
       title: meeting.title, type: meeting.type, user_role: meeting.userRole,
       instructions: meeting.instructions.slice(0, 4000), language: meeting.language, goals,

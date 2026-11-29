@@ -20,6 +20,7 @@ export type ReportTimelineEvent = {
 export type ReportEvidence = {
   title: string;
   language: string;
+  outputLanguage?: "en" | "ru";
   goals: unknown;
   timeline: ReportTimelineEvent[];
   timelineTruncated?: boolean;
@@ -35,7 +36,7 @@ const GOAL_ASSESSMENTS = ["achieved", "partially_achieved", "not_achieved"] as c
 const MANUAL_STATUSES = ["open", "in_progress", "achieved"] as const;
 
 export const reportPrompt = composePrompt([
-  "Draft a factual post-meeting report in the meeting language. Return only one JSON object.",
+  "Draft a factual post-meeting report in output_language. Return only one JSON object.",
   'The fields are summary (string, up to 2500 characters), commitments (array of {"who": string|null, "what": string, "due_date": "YYYY-MM-DD"|null, "event_ids": number[]}), disputed_points (array of {"text":string,"event_ids":number[],"source_ids":string[]}), goal_statuses (array of {"goal_id":string,"status":"achieved"|"partially_achieved"|"not_achieved","event_ids":number[]}), follow_up_draft (string, up to 4000 characters), performance_review (string, up to 2000 characters), and participant_observations (array of {"text":string,"evidence":[{"event_id":number,"segment_index":number}]}).',
   "Use at most 12 commitments, 12 disputed points, one assessment per goal, and up to 5 references per item. Use empty arrays when there is no evidence.",
   "Only list commitments that participants agreed to. Use null for an unknown owner or exact due date. Cite at least one supplied transcript event ID for every commitment and assessment.",
@@ -90,6 +91,7 @@ export function reportContext(evidence: ReportEvidence) {
   if (evidence.timelineTruncated) excerpts.truncated = true;
   const sources = briefingSources(evidence.briefingSources);
   const input = JSON.stringify({
+    output_language: evidence.outputLanguage ?? evidence.language,
     meeting: { title: evidence.title.slice(0, 200), language: evidence.language.slice(0, 20), goals },
     transcript: excerpts.items.map(modelExcerpt),
     transcript_truncated: excerpts.truncated,
