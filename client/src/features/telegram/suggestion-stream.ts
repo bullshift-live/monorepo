@@ -1,6 +1,6 @@
 import { readEvents } from "../../platform/backend/sse.ts"
 
-export type Suggestion = { id: string; title: string; contact_name: string; proposed_scheduled_at: string | null }
+export type Suggestion = { id: string; source?: "telegram" | "gmail"; title: string; contact_name: string; proposed_scheduled_at: string | null }
 export type Snapshot = { suggestions: Suggestion[] }
 
 // Every event is a complete snapshot. Replacing the list also removes resolved invitations on replay.

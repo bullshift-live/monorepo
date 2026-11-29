@@ -47,7 +47,7 @@ test("selected personal chat produces suggestions across retries without a Teleg
       ].map(message=>({...message,speaker:"contact"}))};
     }} as unknown as TelegramClientService;
     const worker = new SelectedChatInvitationWorker(db,transport,{enabled:false,contextMessages:8,contextMinutes:30} as never);
-    const suggestions = new MeetingSuggestionsService(db,store,{} as never);
+    const suggestions = new MeetingSuggestionsService(db,store,{} as never,{} as never);
     const list = async () => (await suggestions.list(user)).suggestions as {id:string;title:string}[];
     const rewind = () => db.$executeRaw`UPDATE telegram_personal_invitation_cursors SET next_at=now(),high_id=100 WHERE session_id=${sessionId}::uuid`;
     assert.equal(await worker.runOnce(),true);

@@ -1,5 +1,5 @@
 import { displayError } from "../../platform/display-error.ts"
-import { apiPath } from "../../platform/backend/url"
+import { apiCredentials, apiPath } from "../../platform/backend/url"
 
 export class ApiNetworkError extends Error {
   constructor() { super("Could not reach Bullshift. Check your connection and try again.") }
@@ -22,7 +22,7 @@ export async function request<T>(path: string, init: RequestInit = {}, token?: s
   const url = apiPath(path)
   let response: Response
   try {
-    response = await fetch(url, { ...init, headers, credentials: "include", cache: "no-store" })
+    response = await fetch(url, { ...init, headers, credentials: apiCredentials(url), cache: "no-store" })
   } catch (cause) {
     if (cause instanceof TypeError && !init.signal?.aborted) throw new ApiNetworkError()
     throw cause

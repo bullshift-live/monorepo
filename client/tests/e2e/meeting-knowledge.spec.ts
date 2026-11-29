@@ -68,7 +68,11 @@ test("saves the selected page after import and keeps it distinct from a page on 
       return importing.then(() => { items.push(item); return route.fulfill({ json: item }) })
     }
     if (path === "/api/meetings") {
-      if (request.method() === "POST") { created = true; return route.fulfill({ json: meeting }) }
+      if (request.method() === "POST") {
+        expect(request.postDataJSON().scheduled_at).toBeNull()
+        created = true
+        return route.fulfill({ json: meeting })
+      }
       return route.fulfill({ json: created ? [meeting] : [] })
     }
     if (path === "/api/meetings/created") return route.fulfill({ json: meeting })
@@ -78,6 +82,8 @@ test("saves the selected page after import and keeps it distinct from a page on 
     }
   })
   await page.goto("/#/meetings/new")
+  await expect(page.getByLabel("Date", { exact: true })).toHaveValue("")
+  await expect(page.getByLabel("Time", { exact: true })).toHaveValue("")
   await page.getByRole("textbox", { name: "Title", exact: true }).fill(meeting.title)
   await page.getByLabel("Goals, one to three, one per line").fill("Review")
   const picker = page.getByRole("region", { name: "Sources from knowledge base" })

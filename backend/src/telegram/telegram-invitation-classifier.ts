@@ -55,16 +55,29 @@ export class TelegramInvitationClassifier {
   get contextMinutes() { return this.config.telegramInvitationContextMinutes; }
 
   async classify(messages: InvitationMessage[], triggerId: number, timeZone?: string | null, group = false): Promise<InvitationDecision | null> {
-    if (!this.enabled || !this.router.isConfigured()) return null;
+    if (!this.enabled) return null;
+    return this.classifyInvitation(messages, triggerId, timeZone, group, "telegram");
+  }
+
+  async classifyEmail(text: string, sentAt: number, timeZone: string | null) {
+    return this.classifyInvitation([{ id: 1, speaker: "contact", text, sentAt }], 1, timeZone, false, "gmail");
+  }
+
+  private async classifyInvitation(messages: InvitationMessage[], triggerId: number, timeZone: string | null | undefined,
+    group: boolean, source: "telegram" | "gmail"): Promise<InvitationDecision | null> {
+    if (!this.router.isConfigured()) return null;
     const format = invitationZone(timeZone);
     const context = messages.slice(-this.contextMessages).map(({ id, speaker, text, sentAt, senderId }) => ({
-      id, speaker, ...(group && senderId ? { senderId } : {}), localSentAt: localSentAt(format, sentAt), text: invitationText(text, MAX_INVITATION_MESSAGE_CHARS),
+      id, speaker, ...(group && senderId ? { senderId } : {}), localSentAt: localSentAt(format, sentAt), text: invitationText(text, source === "gmail" ? 3000 : MAX_INVITATION_MESSAGE_CHARS),
     }));
     const triggerIndex = context.findIndex(message => message.id === triggerId);
     if (triggerIndex < 0) return null;
     try {
-      const raw = await this.router.completeJson(systemPrompt, JSON.stringify({ triggerId, group, timeZone: format ? timeZone : null, messages: context }), {
-        model: this.config.telegramInvitationModel, schemaName: "telegram_invitation", schema: decisionSchema, maxTokens: 220,
+      const prompt = source === "gmail"
+        ? systemPrompt + " The single message contains an email subject and body. Only suggest a direct invitation addressed to the recipient. Ignore automated notifications, forwarded invitations, quoted history, newsletters, and booking links offered without a concrete invitation."
+        : systemPrompt;
+      const raw = await this.router.completeJson(prompt, JSON.stringify({ triggerId, group, timeZone: format ? timeZone : null, messages: context }), {
+        model: source === "gmail" ? this.config.openRouterModel : this.config.telegramInvitationModel, schemaName: source + "_invitation", schema: decisionSchema, maxTokens: 220,
       }, AbortSignal.timeout(this.config.telegramInvitationTimeoutMs));
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
       const { action, anchorId, title, localDate, localTime, relativeStart, evidenceIds } = raw as Record<string, unknown>;

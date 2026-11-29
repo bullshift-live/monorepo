@@ -1,3 +1,5 @@
+import { TelegramInvitationClassifier } from "../telegram/telegram-invitation-classifier";
+import { GmailMeetingSuggestions } from "./gmail-meeting-suggestions";
 import { GmailKnowledgeWorker } from "./gmail-knowledge.worker";
 import { OpenRouterModule } from "../llm/openrouter.module";
 import { GmailController, GmailLabelsController } from "./gmail.controller";
@@ -18,7 +20,7 @@ import { GoogleDriveService } from "./google-drive.service";
 @Module({
   imports:[OpenRouterModule],
   controllers: [GmailController, GmailLabelsController, GoogleController, GoogleCalendarPublishController, GoogleDriveController],
-  providers: [GmailKnowledgeWorker, GmailApi, GmailSync, GmailReader, CalendarLiveWorker, GoogleOAuthService, GoogleProviderService, GoogleCalendarService, GoogleCalendarPublishService, GoogleDriveService],
+  providers: [TelegramInvitationClassifier, GmailMeetingSuggestions, GmailKnowledgeWorker, GmailApi, GmailSync, GmailReader, CalendarLiveWorker, GoogleOAuthService, GoogleProviderService, GoogleCalendarService, GoogleCalendarPublishService, GoogleDriveService],
   exports: [GoogleOAuthService, GoogleCalendarService, GoogleDriveService],
 })
 export class GoogleModule {}

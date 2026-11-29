@@ -75,7 +75,7 @@ sequenceDiagram
 
 ## Verification
 
-The current refresh passed both package builds, the client lint check, 82 client unit tests, and 14 browser scenarios. The browser checks covered lens controls, cross-session synchronization, and the prerendered public pages. The Even Hub CLI generated a local `.ehpk` from the build.
+The current snapshots passed both package builds, 84 client unit tests, and five backend CORS tests. Earlier verification covered lens controls, cross-session synchronization, prerendered public pages, and packaging with the Even Hub CLI.
 
 The backend passed 56 focused checks covering the profile language, audio routing and fallback, calibration, and account-scoped workspace events. One optional speaker test requires local ONNX weights and FFmpeg with flite.
 
@@ -161,7 +161,7 @@ VITE_BACKEND_ORIGIN=https://api.example.com pnpm --dir client run pack
 | [`backend/`](backend/) | NestJS API, WebSocket delivery, speech and model integrations, meeting workers, and PostgreSQL migrations. |
 | [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | Package list and install settings for a shared pnpm lockfile. |
 
-The monorepo tracks the upstream `main` snapshots for the backend at `35b9281` and the client at `286ed4a`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
+The monorepo tracks the upstream `main` snapshots for the backend at `dc49b32` and the client at `79ba7ad`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
 
 ## Build-week disclosure
 

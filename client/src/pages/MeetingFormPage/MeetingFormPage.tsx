@@ -265,7 +265,7 @@ export function MeetingFormPage() {
   if (draft) {
     const mapped = mapMeeting({ ...draft, id: "", status: "draft", goals: [] }, people)
     const original = meetings.find(meeting => meeting.id === source)
-    initial = { ...mapped, goals: draft.goals, date: mapped.date || blankMeeting().date, time: mapped.time || blankMeeting().time,
+    initial = { ...mapped, goals: draft.goals,
       participantIds: original?.participantIds ?? mapped.participantIds, participants: original ? participantNames(original) : mapped.participants }
   }
   if (!initial) return <Page><h1 className={ui.title}>{t("Meeting not found")}</h1><Link className={`${ui.button} ${ui.ghost}`} to="/meetings"><span aria-hidden="true">‹</span>{t("Back to meetings")}</Link></Page>

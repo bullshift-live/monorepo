@@ -1261,7 +1261,7 @@ test("opened G2 hint keeps its page through speech, a newer hint and Telegram", 
   await expect(html).toHaveAttribute("data-mic","on")
   await expect(html).not.toHaveAttribute("data-stops",/.+/)
   await gesture(9)
-  await lens(/1 msg[\s\S]*Tap to pause/)
+  await lens(/1 msg[\s\S]*Second hint[\s\S]*Tap to expand/)
   await gesture(2)
   await lens(/Open Telegram/)
   await gesture(1)
@@ -1356,4 +1356,43 @@ test("signed-out Companion prompts for sign-in on the glasses", async ({page}) =
   await page.goto("/?simulator=1#/app/auth")
   await expect(page.getByRole("heading", {name:"Enter your sign-in code"})).toBeVisible()
   await expect(page.locator("html")).toHaveAttribute("data-lens", /Sign in on your phone/)
+})
+
+test("web requests while paused and native menu requests while recording reach the lens", async ({page}) => {
+  await mockMeeting(page, {deviceStatus:true, nativeLists:true})
+  await mockAudioSocket(page)
+  const commands: string[] = []
+  let publish!: (event: unknown) => void
+  await page.routeWebSocket(/\/api\/meetings\/test\/live$/, socket => {
+    publish = event => socket.send(JSON.stringify(event))
+    socket.onMessage(data => {
+      const message = JSON.parse(String(data))
+      if (message.type === "session.start") {
+        publish({type:"session.ready"})
+        publish({type:"session.resumed"})
+      } else if (message.action === "next_hint") {
+        commands.push(message.action)
+        publish({type:"response",event_id:commands.length,request_id:`hint_${commands.length}`,
+          text:commands.length === 1 ? "Check the contract" : "Confirm delivery"})
+      }
+    })
+  })
+  await page.goto("/#/meetings/test/live")
+  const html = page.locator("html")
+  await page.getByRole("button",{name:"Start recording"}).click()
+  await page.getByRole("button",{name:"Stop listening"}).click()
+  await page.getByRole("button",{name:"Request hint"}).click()
+  await expect(html).toHaveAttribute("data-lens", /Paused[\s\S]*Check the contract[\s\S]*Tap to expand/)
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("glasses-gesture",{detail:0})))
+  await expect(html).toHaveAttribute("data-lens", /Check the contract[\s\S]*Double tap to return/)
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("glasses-gesture",{detail:9})))
+  await page.getByRole("button",{name:"Start recording"}).click()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("glasses-gesture",{detail:2})))
+  await expect(html).toHaveAttribute("data-native-rows",/Request hint/)
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("glasses-list",{
+    detail:{containerName:"actions",currentSelectItemIndex:0},
+  })))
+  await expect(html).toHaveAttribute("data-lens", /Listening · REC[\s\S]*Confirm delivery[\s\S]*Tap to expand/)
+  await expect(html).toHaveAttribute("data-mic","on")
+  expect(commands).toHaveLength(2)
 })

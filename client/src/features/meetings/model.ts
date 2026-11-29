@@ -41,6 +41,6 @@ export function dateKey(offset = 0) {
 }
 
 export function blankMeeting(): Meeting {
-  return { id: "", title: "", participants: [], type: "Technical dispute", date: dateKey(), time: "14:00", goals: [], context: "", status: "Draft" }
+  return { id: "", title: "", participants: [], type: "Technical dispute", date: "", time: "", goals: [], context: "", status: "Draft" }
 }
 

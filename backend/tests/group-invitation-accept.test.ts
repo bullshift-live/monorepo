@@ -18,7 +18,7 @@ test("accepting a selected group invitation preserves an explicit participant wi
       assert.equal(sessionId,session);
       return db.$transaction(tx => telegram.acceptedSuggestionTargets(tx,userId,suggestionId,meetingId,sessionId));
     },
-  } as never);
+  } as never, {} as never);
   try {
     await db.appUser.createMany({data:[{id:user,name:"Owner",personalTelegramEnabled:true},{id:other,name:"Other"}]});
     await db.authIdentity.create({data:{userId:user,provider:"telegram",subject,name:"Owner"}});
