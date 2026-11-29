@@ -25,6 +25,7 @@ export class Capture {
   private collect = false
   private interrupted = ""
   private limitReached = false
+  private cancelled = false
   private operation: Promise<void> = Promise.resolve()
   private readonly microphone: (enabled: boolean) => Promise<boolean>
   private readonly render: (phase: CapturePhase, text: string) => void
@@ -51,6 +52,7 @@ export class Capture {
     this.show("starting", "Connecting to meeting…")
     this.interrupted = ""
     this.limitReached = false
+    this.cancelled = false
     this.operation = Promise.resolve().then(() => this.begin(create))
     return this.operation
   }
@@ -111,6 +113,13 @@ export class Capture {
     return this.operation
   }
 
+  cancel(): Promise<void> {
+    if (!["starting", "recording", "mic-error"].includes(this.phase)) return this.operation
+    this.cancelled = true
+    this.collect = false
+    return this.stop()
+  }
+
   retry(): Promise<void> {
     if (this.phase !== "retry") return this.operation
     this.show("stopping", "Retrying delivery…")
@@ -134,6 +143,12 @@ export class Capture {
     this.collect = false
     if (this.phase === "closed") return
     const delivery = this.delivery
+    if (this.cancelled) {
+      delivery?.dispose()
+      this.delivery = undefined
+      this.show("idle", "Recording cancelled")
+      return
+    }
     const hasAudio = delivery?.hasAudio
     if (this.interrupted && hasAudio && delivery?.retryable !== false) {
       this.show("retry", `${this.interrupted} · Retry delivery`)
