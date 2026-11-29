@@ -36,7 +36,7 @@ const playbook = [
 
 const stories = [
   { tag: "Contradiction", who: "Maria, procurement lead", said: "We never agreed to net-30.", source: "Google Drive · MSA v3, clause 7", hint: "Signed: payment net-30 from invoice date" },
-  { tag: "Manipulation: false deadline", who: "Alex, investor", said: "This offer expires tonight. Two other funds are in.", source: "Telegram · 2, 9 and 16 Oct", hint: "Same “tonight” deadline 3 times before. It moved each time.", warn: true },
+  { tag: "Suggested question", who: "Alex, investor", said: "This offer expires tonight. Two other funds are in.", hint: "Ask what changes after tonight.", warn: true },
   { tag: "Manipulation: anchoring", who: "Dana, landlord", said: "Market rate here is $9k a month.", source: "GBrain · your note, 3 Nov", hint: "Similar units listed at $6.8k to $7.2k", warn: true },
 ]
 
@@ -93,13 +93,13 @@ export function LandingContent() {
         <div className={styles.heroInner}>
           <div className={styles.heroText}>
             <h1>{t("Know who you’re negotiating with.")}</h1>
-            <p className={styles.heroLead}>{t("A model of the other side, built from your chats, calls and files. During the talk your Even G2 lens shows a quiet hint, always with the source.")}</p>
+            <p className={styles.heroLead}>{t("Bullshift builds context from your chats, calls and files. During a conversation, it shows hints on Even G2 and cites sources when available.")}</p>
             <div className={styles.actions}>
               <a href="/auth" className={styles.ctaLight}>{t("Get started with Google")}</a>
               {/* the 3D pitch is a static page served next to the app, so a plain link, not a router Link */}
               <a href="/thequietlens/" className={styles.ctaGhost}>{t("Watch the pitch")}</a>
             </div>
-            <p className={styles.note}><strong>{t("No source, no hint.")}</strong> {t("Free during beta.")}</p>
+            <p className={styles.note}>{t("Free during beta.")}</p>
           </div>
           <figure className={styles.lensView} aria-label={t("What you see through the glasses")}>
             <img src={lensView} alt={t("Your view across a boardroom table: Sam Lee gestures at the far end, your hands rest on a contract")} />
@@ -212,7 +212,7 @@ export function LandingContent() {
         <div className={`${styles.container} ${styles.hintsContainer}`}>
           <div className={styles.sectionHead}>
             <h2>{t("Catch the pressure as it happens.")}</h2>
-            <p>{t("Contradictions, false deadlines, anchored prices. The lens flags them in the moment, with the receipt.")}</p>
+            <p>{t("Bullshift can point to a prior agreement or suggest a question to ask based on what was just said.")}</p>
           </div>
           <div className={styles.stories} aria-label={t("Three examples")}>
             {stories.map(story => <div key={story.tag} className={styles.story}>
@@ -220,7 +220,7 @@ export function LandingContent() {
               <span className={styles.who}>{t(story.who)}</span>
               <span className={styles.saidText}>“{t(story.said)}”</span>
               <div className={`${styles.lensHint} ${styles.storyHint}`} aria-label={t("Hint on the lens")}>
-                <span className={styles.lensHintMeta}>{t(story.source)}</span>
+                {story.source && <span className={styles.lensHintMeta}>{t(story.source)}</span>}
                 <span>{t(story.hint)}</span>
               </div>
             </div>)}
@@ -232,7 +232,7 @@ export function LandingContent() {
         <div className={styles.privacyInner}><div className={styles.privacyBody}>
           <div className={styles.privacyText}>
             <h2>{t("Your data")}<br />{t("stays yours.")}</h2>
-            <p>{t("A wrong quote is worse than silence, so the lens stays quiet without a source. What it reads is up to you.")}</p>
+            <p>{t("You choose which chats and files Bullshift can use to prepare for a meeting and check claims during it.")}</p>
           </div>
           <ul>{promises.map(promise => <li key={promise}>{t(promise)}</li>)}</ul>
         </div></div>

@@ -689,5 +689,13 @@
   "Sync will retry": "Повторим синхронизацию",
   "Last sync": "Последняя синхронизация",
   "Notion authorization expired or invalid": "Код Notion недействителен или истёк",
-  "Invalid authorization link": "Недействительная ссылка авторизации"
+  "Invalid authorization link": "Недействительная ссылка авторизации",
+  "Bullshift builds context from your chats, calls and files. During a conversation, it shows hints on Even G2 and cites sources when available.": "Bullshift собирает контекст из ваших чатов, звонков и файлов. Во время разговора он показывает подсказки на Even G2 и указывает источник, если он есть.",
+  "Bullshift can point to a prior agreement or suggest a question to ask based on what was just said.": "Bullshift может напомнить о прошлой договорённости или предложить уточняющий вопрос на основе того, что только что прозвучало.",
+  "You choose which chats and files Bullshift can use to prepare for a meeting and check claims during it.": "Вы сами выбираете, какие чаты и файлы Bullshift может использовать для подготовки к встрече и проверки утверждений во время разговора.",
+  "Suggested question": "Уточняющий вопрос",
+  "Ask what changes after tonight.": "Спросите, что изменится после сегодняшнего вечера.",
+  "Free during beta.": "Бесплатно в бета-версии.",
+  "Alex, investor": "Алекс, инвестор",
+  "This offer expires tonight. Two other funds are in.": "Предложение действует до вечера. Два других фонда уже участвуют."
 }
