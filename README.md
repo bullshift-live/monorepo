@@ -157,7 +157,7 @@ VITE_BACKEND_ORIGIN=https://api.example.com pnpm --dir client run pack
 | [`backend/`](backend/) | NestJS API, WebSocket delivery, speech and model integrations, meeting workers, and PostgreSQL migrations. |
 | [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | Package list and install settings for a shared pnpm lockfile. |
 
-The monorepo tracks the upstream `main` snapshots for the backend at `598ad8c` and the client at `b70e70c`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
+The monorepo tracks the upstream `main` snapshots for the backend at `598ad8c` and the client at `d9bac3e`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
 
 ## Build-week disclosure
 
