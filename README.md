@@ -1,173 +1,97 @@
-# Bullshift
+<p align="center">
+  <img src="client/public/icon-192.png" alt="Bullshift logo" width="72">
+</p>
 
-**A meeting copilot for Even Realities G2**
+<h1 align="center">Bullshift</h1>
 
-A buyer asks whether you can move the delivery date. The answer depends on a note in Notion, the last email, and a promise you made on the previous call. Bullshift helps founders, sales teams, and anyone leading a consequential meeting find that context, decide what to ask next, and keep track of what was agreed.
+<p align="center"><strong>A meeting copilot for Even Realities G2</strong></p>
 
-**Heads Up · Even Realities × TVM Ventures × Daos Hub · Track 04 · AI Assistants & Work**
+<p align="center">
+  Prepare from connected sources, get short hints during the conversation, and review what was agreed.
+</p>
 
-[On the lens](#on-the-lens) · [Architecture](#architecture) · [Verification](#verification) · [Quickstart](#quickstart) · [Live workspace](https://bullshift.live/) · [Pitch deck](https://bullshift.live/thequietlens/)
+<p align="center">
+  <a href="https://bullshift.live/"><strong>Open Bullshift</strong></a>
+  · <a href="https://bullshift.live/thequietlens/">Pitch deck</a>
+  · <a href="#quickstart">Run locally</a>
+</p>
 
-## On the lens
+<p align="center"><sub>Heads Up Hackathon · Track 04 · AI Assistants &amp; Work</sub></p>
 
-![Even Hub Simulator displaying a live reminder to confirm who owns the Friday handoff](docs/media/bullshift-lens.png)
+## One meeting, two views
 
-*Live hint captured in the Even Hub Simulator at 576 × 288 using a synthetic meeting and a test response.*
+A buyer asks to move delivery to Friday. The delivery plan says someone needs to own the handoff. Bullshift puts the question you need to ask on your G2 lens and keeps the evidence in the workspace.
 
-The wearer starts recording from the Even Hub app. During the conversation, the lens shows a short prompt. The companion browser shows the transcript and the sources cited by a hint. A swipe opens the meeting actions so the wearer can request another hint or save a moment without leaving the recording.
+<p align="center"><strong>On the lens</strong></p>
 
-The same meeting can be opened in the Even Hub Simulator. The walkthrough below uses a fictional renewal discussion.
+<p align="center">
+  <a href="docs/media/bullshift-lens.png">
+    <img src="docs/media/bullshift-lens.png" alt="Even G2 lens showing the hint Confirm who owns the Friday handoff" width="576">
+  </a>
+</p>
 
-| Time | What to show |
-| --- | --- |
-| **0:00–0:25** | Open today’s meeting from Google Calendar or create one manually. Add a goal and a document with the proposed terms. |
-| **0:25–0:55** | Generate a brief and open a citation behind one of the suggested questions. |
-| **0:55–1:55** | Start recording in the simulator or on G2. Say a line about the delivery date, request a hint, and show the transcript and supporting material in the browser. |
-| **1:55–2:45** | End the meeting, review the draft report, confirm an agreement, and find it again in the contact’s history. |
+<p align="center"><strong>In the browser</strong></p>
 
-## From a brief to a decision
+<p align="center">
+  <a href="docs/media/bullshift-companion.png">
+    <img src="docs/media/bullshift-companion.png" alt="Bullshift workspace showing the Friday handoff hint, its delivery plan citation, and the live transcript" width="856">
+  </a>
+</p>
 
-| Before the meeting | During the meeting | After the meeting |
-| --- | --- | --- |
-| Import a calendar event, set goals, and attach relevant material. The brief suggests questions, arguments, and possible objections with citations. | Record through Even Hub. Ask for a hint, save a moment, or follow the live transcript in the browser. | Edit and confirm the report. Review agreements in the contact’s history, draft a follow-up, or ask Memory a question and open the cited source. |
+<p align="center"><sub>Even Hub Simulator and the browser workspace, shown with a fictional meeting and test responses.</sub></p>
 
-### Integrations
+## From prep to follow-up
 
-**Google Calendar, Gmail, and Notion are the core integrations for AI Assistants & Work.**
+Bullshift is for founders and sales teams who lead negotiations and need to recall details from emails, documents, and previous meetings.
 
-| Service | What the wearer can do |
-| --- | --- |
-| Google Calendar | Bring an upcoming event into Bullshift and prepare a brief. |
-| Gmail | Read alerts and messages on G2, review threaded reply drafts, and confirm sending. Optionally add mailbox content to workspace search. |
-| Notion | Import shared pages, attach them to a meeting, and open citations back to the original page. |
-| Telegram | Choose which chats provide context, review meeting suggestions, and read or reply to messages from G2. |
-| Google Drive and GBrain | Bring additional documents and connected knowledge sources into the brief. |
+- **Before.** Add a goal and relevant material to get a brief with questions and citations.
+- **During.** Start recording from Even Hub. Request a hint with a gesture or save a moment to revisit.
+- **After.** Review the report, confirm agreements, and draft a follow-up. Find decisions again in the contact’s history.
 
-## Architecture
+The core integrations for Track 04 are **Google Calendar** for meetings, **Gmail** for messages and reply drafts, and **Notion** for source material. Selected **Telegram** chats, **Google Drive**, and **GBrain** can provide additional context.
 
-The lens and the browser share a NestJS backend. PostgreSQL stores meetings, reports, and the live event history. Live audio moves through WebSocket packets. The server can replay events on reconnect so the browser and the lens can catch up.
-
-```mermaid
-sequenceDiagram
-    actor Wearer
-    participant Lens as Even G2 or Simulator
-    participant API as Bullshift API
-    participant DB as PostgreSQL
-    participant Model as Speech and language services
-    participant Web as Browser workspace
-
-    Wearer->>Lens: Start a meeting recording
-    Lens->>API: Send audio packet with request ID
-    API->>DB: Save the packet for processing
-    API-->>Lens: Acknowledge the packet
-    API->>Model: Transcribe speech and generate a brief hint
-    API->>DB: Save transcript and hint events
-    API-->>Lens: Show the hint
-    API-->>Web: Show transcript, hint, and citations
-    Web->>API: Reconnect from last received event
-    API-->>Web: Replay missed events
-    Wearer->>Web: Review and confirm the report
-```
-
-- **Speech.** The basic setup sends audio to OpenRouter. With `LIVE_ELEVENLABS_STT_ENABLED=true` and a server-side `ELEVENLABS_API_KEY`, meeting audio tries Scribe v3 Live first, with ElevenLabs batch and the configured audio backend as fallbacks. [Speech configuration](backend/docs/backend-operations.md#прямое-распознавание-лайва-через-elevenlabs)
-- **Generation.** OpenRouter produces briefings, hints, and reports with the sources permitted for the meeting. The profile’s **Assistant language** is independent of the conversation language. Quotes keep their original wording.
-- **Workspace changes.** Account sessions receive change notifications so updates to meetings and reports can appear in another tab or the companion without a manual reload.
-
-## Verification
-
-The current snapshots passed both package builds, 85 client unit tests, and five backend CORS tests. Earlier verification covered lens controls, cross-session synchronization, prerendered public pages, and packaging with the Even Hub CLI.
-
-The backend passed 56 focused checks covering the profile language, audio routing and fallback, calibration, and account-scoped workspace events. One optional speaker test requires local ONNX weights and FFmpeg with flite.
-
-| Check | How to reproduce |
-| --- | --- |
-| Build both packages | `pnpm build` |
-| Check the static website and prerender the public pages | `pnpm --dir client run build:web` |
-| Lint and run client unit tests | `pnpm lint` and `pnpm --dir client run test` |
-| Exercise the browser, API, recording flow, and reports with a local provider fixture | `pnpm --dir client exec playwright install chromium`, then `make -C client e2e-local` |
-| Check the public API | `curl --fail https://api.bullshift.live/api/health` |
-
-The Compose test setup uses a disposable PostgreSQL database and deterministic speech and model responses. For backend tests with a local database, see the operating notes. [Backend operations](backend/docs/backend-operations.md)
+Recording starts when you choose to start it. Transcript retention is configurable, and sending a reply requires confirmation. [Privacy policy](https://bullshift.live/privacy)
 
 ## Quickstart
 
-You need **Node.js 22.14+**, **pnpm 10.33.0**, **Docker with Compose**, and an **OpenRouter API key** for transcription and generated content.
+Open the [live workspace](https://bullshift.live/) or run the client and API locally. The same meeting can be opened in the browser and in Even Hub Simulator.
 
-### 1. Start the backend
+<details>
+<summary>Run the workspace and simulator locally</summary>
+
+Requires Node.js 22.14+, pnpm 10.33.0, Docker Compose, and an OpenRouter API key.
 
 ```sh
 git clone https://github.com/bullshift-live/monorepo.git bullshift
 cd bullshift
 pnpm install --frozen-lockfile
-cp -n backend/.env.example backend/.env
+test -f backend/.env || cp backend/.env.example backend/.env
 ```
 
-Set `OPENROUTER_API_KEY` in `backend/.env` and keep `AUDIO_BACKEND=openrouter` for the basic setup. Set a local PostgreSQL password and use matching credentials in `DATABASE_URL`.
+Set `OPENROUTER_API_KEY` in the ignored `backend/.env` file and configure [Google sign-in](client/README.md#google). Then start the workspace.
 
 ```sh
-pnpm --dir backend run build
-pnpm --dir backend run dev:local
+make -C client up
 ```
 
-The local launcher starts PostgreSQL with pgvector, applies migrations, and runs the API on port 8000.
-
-### 2. Open a workspace
-
-Start the client in a second terminal from the repository root.
-
-```sh
-pnpm dev:client --host localhost --strictPort
-```
-
-For manual testing, configure Google sign-in in the backend environment using the [client setup guide](client/README.md#google). Open the [local workspace](http://localhost:5173), sign in, and create a meeting for today. Select **Prepare me** to generate the briefing. You can set the output language in **Settings → Assistant language**.
-
-To test without Google or OpenRouter credentials, use the [disposable provider-fixture environment](#verification).
-
-### 3. Open the simulator or G2
+Open [localhost:5173](http://localhost:5173), sign in, and create a meeting. Start the simulator in a second terminal.
 
 ```sh
 pnpm --dir client run simulate
 ```
 
-Get a code in **Settings → Get a sign-in code** and use it in the simulator to open the same account. Select today’s meeting and start recording. Use **Request hint** on the lens and **Open voice meeting** in the browser.
+In the browser, go to **Settings → Get a sign-in code**. Enter that code in the simulator and open the same meeting. For a local test run without provider credentials, see the [fixture setup](client/README.md#verification).
 
-For physical G2 testing, start the client with `--host 0.0.0.0`, connect the phone to the same network, and scan the QR code in the Even Realities app in Developer Mode. [Even Hub quickstart](https://hub.evenrealities.com/docs/get-started/quickstart)
+</details>
 
-```sh
-pnpm --dir client exec evenhub qr --url http://YOUR_LAN_IP:5173
-```
+## Under the hood
 
-### Connect real services
+The React client uses the Even Hub SDK for lens rendering, gestures, and audio. A shared NestJS API streams meeting events to the browser and G2 and replays missed events after reconnects. PostgreSQL stores meeting and report history. OpenRouter and ElevenLabs provide model and speech services.
 
-Configure provider credentials on the backend, then authorize only the accounts or sources needed in **Settings → Integrations**. [Google and Telegram setup](client/README.md#set-up-integrations) · [Gmail setup](backend/README.md#gmail-on-glasses) · [Notion setup](backend/README.md#notion-shared-pages)
+[Client and Even Hub setup](client/README.md) · [Backend and integrations](backend/README.md) · [API reference](backend/docs/client-api.md)
 
-### Build an Even Hub package
+## Hackathon disclosure
 
-For a packaged build, point the client at your HTTPS API, allow that host in the app manifest, and configure the backend to accept requests from your client. [Even Hub manifest](client/app.json)
+**Before November 23.** The starting point was a browser audio prototype that passed microphone input through Whisper to OpenRouter, and a minimal Even Hub starter that displayed a line of text. The earliest available Git history for both starts on November 23.
 
-```sh
-VITE_BACKEND_ORIGIN=https://api.example.com pnpm --dir client run pack
-```
-
-## Repository map
-
-| Path | What it contains |
-| --- | --- |
-| [`client/`](client/) | React workspace, Even Hub SDK adapter, simulator launcher, static public pages, and browser tests. |
-| [`backend/`](backend/) | NestJS API, WebSocket delivery, speech and model integrations, meeting workers, and PostgreSQL migrations. |
-| [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | Package list and install settings for a shared pnpm lockfile. |
-
-The monorepo tracks the upstream `main` snapshots for the backend at `598ad8c` and the client at `d9bac3e`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
-
-## Build-week disclosure
-
-| Starting component | What it provided | What we built on top |
-| --- | --- | --- |
-| Browser audio prototype | A microphone-to-Whisper-to-OpenRouter pipeline. | Meeting sessions, G2 recording, source-backed hints, reviewable reports, and synchronized workspace history. |
-| Minimal Even Hub starter | A single line of text on the G2 display. | The lens workflow for meetings, gestures, controls, briefs, and notifications. |
-
-The earliest available source commits for both starting components are dated November 23. We disclose them separately from the Bullshift application and its integrations built during the hackathon.
-
-## Privacy
-
-Recording begins when the wearer starts it. Transcript retention is configurable, integrations use sources the user authorizes, and sending a reply requires confirmation. Use a demo account and synthetic or consented content when recording a walkthrough. Store provider credentials in the ignored `backend/.env` file. [Privacy policy](https://bullshift.live/privacy)
+**Built during Heads Up.** Meeting preparation with citations, live recording and hints on G2, reviewable reports and contact history, and the Google Calendar, Gmail, and Notion integrations.
