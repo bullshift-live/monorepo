@@ -36,8 +36,15 @@ export function useHintReader(hints: Hint[], dismissed: Set<number | undefined>,
     if (input === "tap" && screen.kind === "history") open(screen.hints[screen.index])
     if (input === "up" || input === "down") {
       const step = input === "down" ? 1 : -1
-      if (screen.kind === "reader") setScreen({...screen, page: Math.max(0, Math.min(pages - 1, screen.page + step))})
-      else setScreen({...screen, index: Math.max(0, Math.min(screen.hints.length - 1, screen.index + step))})
+      setScreen(current => {
+        if (current?.kind === "reader") {
+          return { ...current, page: Math.max(0, Math.min(pages - 1, current.page + step)) }
+        }
+        if (current?.kind === "history") {
+          return { ...current, index: Math.max(0, Math.min(current.hints.length - 1, current.index + step)) }
+        }
+        return current
+      })
     }
     return true
   }

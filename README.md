@@ -75,7 +75,7 @@ sequenceDiagram
 
 ## Verification
 
-The current snapshots passed both package builds, 84 client unit tests, and five backend CORS tests. Earlier verification covered lens controls, cross-session synchronization, prerendered public pages, and packaging with the Even Hub CLI.
+The current snapshots passed both package builds, 85 client unit tests, and five backend CORS tests. Earlier verification covered lens controls, cross-session synchronization, prerendered public pages, and packaging with the Even Hub CLI.
 
 The backend passed 56 focused checks covering the profile language, audio routing and fallback, calibration, and account-scoped workspace events. One optional speaker test requires local ONNX weights and FFmpeg with flite.
 
@@ -116,16 +116,12 @@ The local launcher starts PostgreSQL with pgvector, applies migrations, and runs
 Start the client in a second terminal from the repository root.
 
 ```sh
-pnpm dev:client --host 127.0.0.1 --strictPort
+pnpm dev:client --host localhost --strictPort
 ```
 
-In another terminal, create an account in the local database.
+For manual testing, configure Google sign-in in the backend environment using the [client setup guide](client/README.md#google). Open the [local workspace](http://localhost:5173), sign in, and create a meeting for today. Select **Prepare me** to generate the briefing. You can set the output language in **Settings → Assistant language**.
 
-```sh
-pnpm --dir backend exec node --env-file=.env scripts/dev-account.cjs
-```
-
-Open the [local workspace](http://127.0.0.1:5173). Choose **Use a sign-in code or access token → Account access token** and paste the token privately. Create a meeting for today and choose **Prepare me**. You can set the output language in **Settings → Assistant language**.
+To test without Google or OpenRouter credentials, use the [disposable provider-fixture environment](#verification).
 
 ### 3. Open the simulator or G2
 
@@ -143,7 +139,7 @@ pnpm --dir client exec evenhub qr --url http://YOUR_LAN_IP:5173
 
 ### Connect real services
 
-Configure provider credentials on the backend, then authorize only the accounts or sources needed in **Settings → Integrations**. [Google and Telegram setup](client/README.md#подключение-интеграций) · [Gmail setup](backend/README.md#gmail-on-glasses) · [Notion setup](backend/README.md#notion-shared-pages)
+Configure provider credentials on the backend, then authorize only the accounts or sources needed in **Settings → Integrations**. [Google and Telegram setup](client/README.md#set-up-integrations) · [Gmail setup](backend/README.md#gmail-on-glasses) · [Notion setup](backend/README.md#notion-shared-pages)
 
 ### Build an Even Hub package
 
@@ -161,7 +157,7 @@ VITE_BACKEND_ORIGIN=https://api.example.com pnpm --dir client run pack
 | [`backend/`](backend/) | NestJS API, WebSocket delivery, speech and model integrations, meeting workers, and PostgreSQL migrations. |
 | [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | Package list and install settings for a shared pnpm lockfile. |
 
-The monorepo tracks the upstream `main` snapshots for the backend at `dc49b32` and the client at `79ba7ad`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
+The monorepo tracks the upstream `main` snapshots for the backend at `598ad8c` and the client at `b70e70c`. It also carries the shared workspace configuration and the profile-level Assistant language setting.
 
 ## Build-week disclosure
 

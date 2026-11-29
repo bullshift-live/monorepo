@@ -181,7 +181,7 @@ export function LensHome() {
     }
     if (integrations) {
       if (input === "double-tap") setSection("meetings")
-      if (input === "up" || input === "down") setMenuIndex((selectedEntry + entries.length + (input === "up" ? -1 : 1)) % entries.length)
+      if (input === "up" || input === "down") setMenuIndex(previous => (Math.min(previous, entries.length - 1) + entries.length + (input === "up" ? -1 : 1)) % entries.length)
       if (input === "tap") {
         const provider = integrationRows[selectedEntry].id
         if (provider !== "preferences") enterService(provider)
@@ -194,8 +194,13 @@ export function LensHome() {
       return
     }
     if (rows.length && (input === "up" || input === "down")) {
-      const index = (selected + rows.length + (input === "up" ? -1 : 1)) % rows.length
-      setSelection({ id: today[index].id, index })
+      const step = input === "up" ? -1 : 1
+      setSelection(previous => {
+        const current = today.findIndex(meeting => meeting.id === previous?.id)
+        const index = current >= 0 ? current : Math.min(previous?.index ?? 0, today.length - 1)
+        const next = (index + today.length + step) % today.length
+        return { id: today[next].id, index: next }
+      })
     }
     if (input === "double-tap" || (!rows.length && input === "tap")) {
       setArrivals([])

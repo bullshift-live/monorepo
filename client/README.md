@@ -1,33 +1,33 @@
 # Bullshift
 
-React-клиент для подготовки и проведения встреч в браузере и Even Hub Companion. Аккаунт, контакты, встречи, материалы, брифинги и отчёты хранятся на backend.
+React client for preparing and running meetings in the browser and the Even Hub Companion. The backend stores accounts, contacts, meetings, materials, briefings, and reports.
 
-## Ветки и демостенд
+## Branches and demo environment
 
-Локальное демо использует ветку `dev` обоих репозиториев. Для новой задачи создайте отдельную ветку от актуальной `dev` и направьте pull request в `dev`. Запускайте общий стенд командой `make up` из каталога `client/`, когда оба checkout переключены на `dev`.
+The local demo uses the `dev` branch of both repositories. Start each task from the latest `dev` and open a pull request against `dev`. With both checkouts on `dev`, run `make up` from `client/` to start the shared environment.
 
-## Запуск из client/
+## Run from client/
 
-Нужны соседний checkout backend с миграцией `20261125007000_meeting_participants`, Docker Compose, Node.js 22.14+ и pnpm. Для первого запуска создайте конфигурацию, если её ещё нет.
+You need a sibling backend checkout that includes migration `20261125007000_meeting_participants`, Docker Compose, Node.js 22.14+, and pnpm. Create the configuration if it does not already exist.
 
 ```sh
 test -f ../backend/.env || cp ../backend/.env.example ../backend/.env
 make install
 ```
 
-В `../backend/.env` задайте `OPENROUTER_API_KEY` для подготовки брифингов и анализа речи. Для входа через Google или Telegram настройте соответствующего провайдера. Параметры PostgreSQL и `DATABASE_URL_DOCKER` должны совпадать.
+Set `OPENROUTER_API_KEY` in `../backend/.env` for briefings and speech analysis. Configure the corresponding provider for Google or Telegram sign-in. The PostgreSQL settings must match `DATABASE_URL_DOCKER`.
 
 ```sh
 make up
 ```
 
-Compose запускает Vite, NestJS, PostgreSQL и Whisper. Изменения клиента видны через HMR, изменения backend пересобираются через Compose Watch. Откройте [кабинет](http://localhost:5173). Во втором терминале запустите `make simulator` для Even Hub Simulator. Если backend уже запущен отдельно, `make vite` или `make dev` подключатся к нему через `BACKEND_URL` (по умолчанию `http://127.0.0.1:8000`).
+Compose starts Vite, NestJS, PostgreSQL, and Whisper. Vite applies client changes through hot module replacement, and Compose Watch rebuilds the backend when its source changes. Open the [workspace](http://localhost:5173). Run `make simulator` in a second terminal to start the Even Hub Simulator. If you already run the backend separately, `make vite` or `make dev` connects to it using `BACKEND_URL`, which defaults to `http://127.0.0.1:8000`.
 
-## Продовый веб на Railway
+## Production web deployment on Railway
 
-Railway собирает стандартный `Dockerfile`. Он генерирует HTML для `/` и `/privacy` и запускает Nginx на порту 5173. Nginx раздаёт собранный фронтенд, а `/api/*` и WebSocket проксирует на `BACKEND_URL` (по умолчанию `https://api.bullshift.live`). Локальный Compose использует `Dockerfile.dev` с Vite и горячей перезагрузкой.
+Railway builds the standard `Dockerfile`. It generates static HTML for `/` and `/privacy` and runs Nginx on port 5173. Nginx serves the built frontend and forwards `/api/*` and WebSocket traffic to `BACKEND_URL`, which defaults to `https://api.bullshift.live`. Local Compose uses `Dockerfile.dev` with Vite and hot reload.
 
-Для локальной проверки продовой сборки:
+To check the production build locally, start the container and run the curl command in a separate terminal.
 
 ```sh
 docker build -t bullshift-web .
@@ -35,43 +35,45 @@ docker run --rm -p 127.0.0.1:5200:5173 bullshift-web
 curl --fail http://127.0.0.1:5200/privacy
 ```
 
-## Тестовый вход
+## Test sign-in
 
-Для тестового аккаунта нужен скрипт `scripts/dev-account.cjs` из `main` бэкенда. Если вы обновили старый checkout, выполните `make up`, чтобы Compose пересобрал образ. Для ручной проверки с запущенным Compose выполните `make dev-token`. Команда создаёт новый тестовый аккаунт в локальной БД и выводит его токен. Откройте **Use a sign-in code or access token**, выберите **Account access token** и вставьте токен. Один и тот же аккаунт можно открыть в симуляторе через одноразовый код из настроек веб-клиента. Сессия переживает обновление страницы в текущей вкладке.
+For manual browser testing, configure Google sign-in as described under [Set up integrations](#set-up-integrations). In the signed-in web workspace, open **Settings → Get a sign-in code** to open the same account in the simulator or Even Hub Companion. Reloading the current browser tab preserves its session.
 
-## Память и карточки людей
+With Compose running, `make dev-token` uses the backend's `scripts/dev-account.cjs` to create a temporary account in the local database and print an access token for API and automated testing. Use it as `E2E_ACCESS_TOKEN` when running Playwright against an existing development server. If the backend image predates the script, rebuild it with `make up`.
 
-В **People** выберите человека, чтобы увидеть заметки, открытые договорённости, подтверждённые отчёты и материалы общих встреч. **Ask memory** ограничивает поиск этим человеком. Раздел **Memory** в основной навигации ищет по всему кабинету.
+## Memory and contact profiles
 
-Memory отвечает на вопросы по доступным источникам кабинета и показывает цитаты под ответом. Задайте уточняющий вопрос в том же чате, чтобы сохранить контекст. Чаты сохраняются на сервере и доступны в браузере и приложении под тем же аккаунтом. Если источник удалён или доступ к нему отозван, связанный ответ скрывается при следующем чтении истории.
+In **People**, select a contact to see notes, open commitments, confirmed reports, and materials from shared meetings. **Ask memory** searches within that contact's context. **Memory** in the main navigation searches the whole workspace.
 
-## Встреча с голосом
+Memory answers questions using accessible workspace sources and shows citations below its response. Ask a follow-up in the same thread to preserve context. The backend stores threads so the same account can open them in the browser and Companion. If a source is removed or loses authorization, the associated answer is hidden the next time the thread is loaded.
 
-Создайте встречу, укажите участников и от одной до трёх целей. Можно загрузить файлы TXT/Markdown размером до 1 МиБ каждый или добавить публичную HTTPS-ссылку. **Prepare me** ставит брифинг в очередь на backend. Первый контакт используется backend для персональной памяти и договорённостей.
+## Voice meetings
 
-На G2 выберите сегодняшнюю встречу свайпом и нажмите для открытия. Следующее нажатие запускает непрерывную запись. Во время записи свайп открывает меню действий. Выберите действие свайпом и нажмите, чтобы запросить подсказку, скрыть текущую или отметить реплику. Микрофон остаётся включённым. На основном экране нажатие ставит запись на паузу. Из меню паузы можно продолжить или завершить встречу с подтверждением.
+Create a meeting, add participants, and enter one to three goals. You can upload TXT or Markdown files of up to 1 MiB each or attach a public HTTPS link. **Prepare me** queues a briefing on the backend. The first contact is the primary contact for personal memory and commitments.
 
-В браузере под тем же аккаунтом откройте **Open voice meeting**. Лента покажет реплики и подсказки с очков, включая предыдущие события этой сессии. Под подсказкой раскройте источники, чтобы увидеть материал и доступную цитату. После потери связи нажмите **Reconnect**. Микрофон браузера не требуется.
+On the G2, swipe to a meeting scheduled for today and tap to open it. Tap again to start continuous recording. During recording, swipe to open the actions menu, then swipe and tap to request a hint, dismiss the current hint, or save a moment. The microphone keeps recording while you use the menu. From the main recording screen, tap to pause. The pause menu lets you resume or end the meeting with confirmation.
 
-В приложении на телефоне нажмите **Start recording** один раз. Во время пауз Bullshift отправляет реплики на обработку и продолжает слушать. Чтобы поставить микрофон на паузу и отправить последнюю фразу, нажмите **Stop listening**. Запись требует SDK очков или эмулятора. Для пакета, размещённого отдельно от API, задайте `VITE_BACKEND_ORIGIN=https://api.example.com` при сборке, добавьте домен API в network whitelist в `app.json`, а origin клиента — в `CORS_ORIGINS` backend.
+In a browser signed into the same account, select **Open voice meeting**. The feed shows turns and hints from the glasses, including earlier events from the same session. Expand a hint's sources to see the material and any available quotation. Select **Reconnect** after a connection loss. The browser does not need microphone access.
 
-Для своего голоса нажмите **Calibrate my voice** в открытой встрече, произнесите фразу и сохраните образец. Для голоса собеседника откройте его карточку в разделе людей и загрузите запись одного человека в WAV, MP3, OGG или WebM до 30 секунд и 10 МиБ. Профиль контакта доступен в следующих встречах. В карточке его можно заменить или удалить.
+In the phone app, tap **Start recording** once. Bullshift submits turns during pauses and continues listening. Select **Stop listening** to pause the microphone and submit the final turn. Recording uses the Even Hub SDK on the glasses or in the simulator. If the package connects directly to the API, set `VITE_BACKEND_ORIGIN=https://api.example.com` when building and include the API domain in the network whitelist in `app.json`. See [Build for Even Hub](#build-for-even-hub) for Bullshift's production setup.
 
-В ленте каждый сегмент показывает имя распознанного участника, метку владельца, номер гостя или неизвестного спикера. Чтобы исправить автора, выберите участника встречи под его репликой. В отчёте это также можно сделать до подтверждения, если транскрипт сохранён.
+To enroll your own voice, select **Calibrate my voice** in an open meeting, read the phrase, and save the sample. For a participant, open their contact profile in **People** and upload a recording of only that person in WAV, MP3, OGG, or WebM, up to 30 seconds and 10 MiB. The profile is available in later meetings and can be replaced or removed from the contact profile.
 
-Перед созданием встречи откройте **Настройки → Подсказки**, включите **Тактика** и нажмите **Сохранить настройки**, чтобы получать подсказки о ходе переговоров в новых встречах. Например, при ультиматуме очки могут предложить уточнить причину срочности. Для таких подсказок материалы не обязательны. При распознанном участнике модель может учитывать заметки его контакта.
+Each feed segment shows a recognized participant, the account owner, a numbered guest, or an unknown speaker. To correct the speaker, select a meeting participant below the turn. If the transcript was retained, you can also correct speakers in the report before confirming it.
 
-Для `make up` используйте актуальный `main` бэкенда с голосовой моделью в development-образе. Модель загружается при сборке и работает локально.
+Before creating a meeting, open **Settings → Hints on the lens**, enable **Tactic**, and select **Save preferences** to receive negotiation hints in new meetings. If someone presents an ultimatum, for example, the glasses may suggest asking why the deadline is urgent. These hints work without attached materials. When the speaker is recognized, the model can use notes from their contact profile.
 
-После **End meeting** откройте отчёт, проверьте цели и договорённости и подтвердите результат. Подтверждённые договорённости появляются в карточке основного контакта. Если модель предложила наблюдение об участнике, проверьте цитату, при необходимости отредактируйте текст, отметьте согласие и сохраните его в контакт. Каждое наблюдение сохраняется отдельно.
+For `make up`, use a current backend checkout with the speaker model in its development image. The image build downloads the model, which runs locally.
+
+After **End meeting**, open the report, review the goals and commitments, and confirm the results. Confirmed commitments appear in the primary contact's profile. If the model suggests an observation about a participant, review the quotation, edit the text if needed, confirm it, and save it to the contact. Each observation is saved separately.
 
 ## GBrain
 
-В настройках backend задайте постоянный `MCP_TOKEN_ENCRYPTION_KEY` (32 байта в Base64, для нового ключа — `openssl rand -base64 32`) и `MCP_OAUTH_REDIRECT_URI`. Зарегистрируйте этот callback у OAuth-провайдера GBrain, если он требует предварительной регистрации клиента. После изменения окружения пересоздайте контейнер backend.
+Set a persistent `MCP_TOKEN_ENCRYPTION_KEY` on the backend using a base64-encoded 32-byte value. Generate a new one with `openssl rand -base64 32`. Also set `MCP_OAUTH_REDIRECT_URI` and register the callback with the GBrain OAuth provider if it requires client registration. Recreate the backend container after changing its environment.
 
-В **Settings → Integrations → GBrain connections** добавьте HTTPS-адрес MCP-сервера и при необходимости данные зарегистрированного клиента. Для gbrain.io используйте `https://gbrain.io/mcp`. В браузере нажмите **Start authorization** и подтвердите доступ в открывшемся окне. Если окно заблокировано или закрыто, нажмите **Authorize in GBrain**. Для других MCP-серверов и в companion используйте эту ссылку для перехода в браузер. После появления **Connected** выберите источник в форме встречи и нажмите **Prepare me**. В брифинге доступны результат поиска по каждому источнику и документы, на которые сослалась модель.
+In **Settings → Integrations → GBrain connections**, add the MCP server's HTTPS address and any registered client credentials it requires. For gbrain.io, use `https://gbrain.io/mcp`. In the browser, select **Start authorization** and grant access in the popup. If the popup was blocked or closed, select **Authorize in GBrain**. Use the same link to open the browser from Companion or when connecting another MCP server. Once the connection shows **Connected**, select the source in the meeting form and choose **Prepare me**. The briefing includes the results for each source and documents cited by the model.
 
-## Проверки
+## Verification
 
 ```sh
 pnpm lint
@@ -81,57 +83,59 @@ pnpm exec playwright install chromium
 make e2e-local
 ```
 
-`make e2e-local` собирает отдельный Compose-стенд с реальными Vite, NestJS и PostgreSQL. Локальная фикстура отвечает за STT, эмбеддинги и генерацию текста. Ключи и файл `.env` для стенда не требуются. Адрес клиента назначается на свободном порту, после прогона Playwright Make удаляет тестовые контейнеры и данные.
+`make e2e-local` creates a disposable Compose environment with Vite, NestJS, and PostgreSQL. A local fixture provides speech recognition, embeddings, and text generation. The test environment requires neither API keys nor a `.env` file. The client uses a free port, and Make removes the test containers and data after Playwright exits.
 
-Для проверки со своими провайдерами `make e2e` использует запущенный Compose, создаёт отдельный аккаунт и удаляет его после прогона. Playwright проверяет вход по коду, настройки, участников, загрузку материала, сохранение встречи, брифинг, отчёт и договорённости. Для внешнего dev-сервера задайте `E2E_BASE_URL` и `E2E_ACCESS_TOKEN` тестового аккаунта и выполните `pnpm test:e2e`. Для уже установленного Chromium задайте `E2E_CHROMIUM_PATH`. Для голосового сценария укажите `E2E_PCM_FILE` с короткой записью речи в формате raw PCM16LE mono 16 кГц. Тест подставляет запись на границе SDK и проверяет WebSocket, транскрипт и восстановление состояния встречи после перезагрузки.
+To test with your own providers, run `make e2e` against the running Compose stack. It creates and removes a separate test account. Playwright covers sign-in by code, settings, participants, material uploads, meeting creation, briefings, reports, and commitments. For an external development server, set `E2E_BASE_URL` and the test account's `E2E_ACCESS_TOKEN`, then run `pnpm test:e2e`. Set `E2E_CHROMIUM_PATH` to use an existing Chromium installation. For the voice scenario, provide `E2E_PCM_FILE` with a short raw PCM16LE mono recording sampled at 16 kHz. The test injects audio at the SDK boundary and checks the WebSocket, transcript, and session recovery after reloading.
 
-Чтобы проверить различение двух голосов с локальным Whisper, передайте `E2E_PCM_FILE` с репликой владельца, `E2E_CALIBRATION_PCM_FILE` с отдельным образцом его речи (1–менее 5 секунд для теста с ручной остановкой) и `E2E_OTHER_PCM_FILE` с репликой другого человека, затем выполните `make e2e`. Все три файла должны быть raw PCM16LE mono 16 кГц.
+To test two-speaker recognition with local Whisper, provide an owner turn in `E2E_PCM_FILE`, a separate owner calibration sample in `E2E_CALIBRATION_PCM_FILE` (at least one second and under five seconds for the manual-stop test), and the other person's turn in `E2E_OTHER_PCM_FILE`. Run `make e2e`. All three files must contain raw PCM16LE mono audio sampled at 16 kHz.
 
-## Структура клиента
+## Client structure
 
-- `src/pages/` — страницы React Router и их CSS-модули.
-- `src/features/account/` — сессия, авторизация запросов и настройки аккаунта.
-- `src/features/workspace/` — загрузка контактов и встреч текущего пользователя.
-- `src/features/meetings/` — модель встречи и преобразование ответов API.
-- `src/features/meeting-recording/` — бинарный транспорт, события сессии и управление записью.
-- `src/platform/even-hub/` — микрофон, дисплей и события SDK.
+- `src/pages/` contains React Router pages and their CSS modules.
+- `src/features/account/` handles the session, authenticated requests, and account preferences.
+- `src/features/workspace/` loads contacts and meetings for the current account.
+- `src/features/meetings/` defines the meeting model and maps API responses.
+- `src/features/meeting-recording/` handles binary audio transport, session events, and recording controls.
+- `src/platform/even-hub/` connects to the microphone, display, and SDK events.
 
-## Сборка для Even Hub
+## Build for Even Hub
 
 ```sh
 pnpm run pack
 ```
 
-Команда создаёт архив `.ehpk`.
+This creates an `.ehpk` archive.
 
-Для Local Testing с API на Railway запустите из `client/`:
+For Even Hub Local Testing with the Railway API, run this command from `client/`.
 
 ```sh
 BACKEND_URL=https://api.bullshift.live pnpm dev --host 0.0.0.0 --port 5200
 ```
 
-На телефоне откройте dev-сервер через QR Even Hub. Клиент отправляет HTTP и WebSocket на адрес открытого на телефоне dev-сервера, а Vite проксирует `/api/*`, включая `/api/meetings/:id/live`. Прокси сохраняет Origin, Referer и параметры cookie. Для проверки собранных файлов в том же режиме выполните `pnpm exec vite build --mode evenhub-local` и `BACKEND_URL=https://api.bullshift.live pnpm exec vite preview --host 0.0.0.0 --port 5200`. Для Private/Beta Testing собирайте пакет в обычном production-режиме с `VITE_BACKEND_ORIGIN=https://api.bullshift.live` и укажите API в сетевых разрешениях релизного манифеста.
+On the phone, open the development server by scanning its Even Hub QR code. The client sends HTTP and WebSocket requests to the host that served the page. Vite forwards `/api/*`, including `/api/meetings/:id/live`, without rewriting Origin, Referer, or cookie attributes. To test built files the same way, run `pnpm exec vite build --mode evenhub-local` followed by `BACKEND_URL=https://api.bullshift.live pnpm exec vite preview --host 0.0.0.0 --port 5200`.
 
-Для запуска dev-сервера на реальных очках в той же сети выполните `pnpm exec evenhub qr --url http://<ваш-LAN-IP>:5173` и отсканируйте QR-код в приложении Even Hub Companion.
+For Private or Beta Testing, build in production mode with `VITE_BACKEND_ORIGIN=https://api.bullshift.live` and include the API in the release manifest's network permissions. Installed packages request the API without cookies from the loopback WebView. The backend accepts that origin for the one-time sign-in code exchange and supported Bearer-authenticated routes.
 
-## Подключение интеграций
+To open a development server on physical glasses, run `pnpm exec evenhub qr --url http://<your-LAN-IP>:5173` and scan the QR code in the Even Hub Companion on the same network. Use the port on which you started the server.
 
-Откройте **Настройки → Интеграции** в браузере или companion. На странице доступны подключение и отключение личного Telegram, Google Calendar и нескольких источников GBrain. Для установки пакета очков задайте при сборке `VITE_WORKSPACE_WEB_URL` с адресом доступного с телефона веб-клиента. Ссылка для перехода в браузер сохраняет нужную встречу. Одноразовый код входа показывается отдельно.
+## Set up integrations
+
+Open **Settings → Integrations** in the browser or Companion. You can connect and disconnect a personal Telegram account, Google Calendar, and multiple GBrain sources. When building the glasses package, set `VITE_WORKSPACE_WEB_URL` to a web workspace URL the phone can reach. The link to the system browser preserves the selected meeting. The app shows the one-time sign-in code separately.
 
 ### Google
 
-1. В Google Cloud включите Google Calendar API, Google Drive API и Google Picker API. Создайте OAuth-клиент типа **Web application**. Для локальной разработки добавьте `http://localhost:5173` в **Authorized JavaScript origins**. Укажите точное значение `GOOGLE_REDIRECT_URI` в **Authorized redirect URIs**. Для доступа с телефона используйте доступный с него HTTPS-адрес.
-2. В `../backend/.env` задайте `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` и постоянный `GOOGLE_TOKEN_ENCRYPTION_KEY`. Для нового 32-байтового ключа используйте `openssl rand -base64 32`. Для Picker добавьте `GOOGLE_PICKER_APP_ID` (номер проекта) и `GOOGLE_PICKER_API_KEY` (браузерный ключ). Ограничьте ключ API и разрешёнными сайтами, включая origin клиента и `https://docs.google.com/*`. [Настройка Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample)
-3. Примените конфигурацию через `make up` из каталога клиента. Войдите через Google или привяжите его к тестовому аккаунту в разделе интеграций, затем подключите Calendar. В режиме External / Testing добавьте адрес в тестовые пользователи. Для доступа к Calendar в этом режиме Google выдаёт refresh token на семь дней. [Срок действия OAuth-токенов Google](https://developers.google.com/identity/protocols/oauth2#expiration)
-4. Включите **Автоматически добавлять встречи из календаря**. Сервер проверяет основной календарь примерно раз в минуту, даже при закрытом клиенте. Окно первичной загрузки — 90 дней. Подходят события с конкретным временем и приглашённым человеком либо ссылкой Google Meet. Календарное событие получает один черновик. Перенос сохранится автоматически, если локальное время не менялось. В карточке видны отмена и конфликт времени. При отключении импорта существующие черновики остаются.
-5. После привязки Google в материалах встречи появится **Добавить из Google Drive**. Нажмите один раз и выберите документ. В браузере можно выбрать документы ещё при создании встречи и импортировать их при сохранении черновика. Из companion откройте сохранённую встречу в системном браузере. Загрузка локальных файлов доступна независимо от Google. Поддерживаются Google Docs, TXT, Markdown, PDF и DOCX. Можно добавлять несколько документов по одному. Токен выбора файла используется только для импорта.
+1. In Google Cloud, enable Google Calendar API, Google Drive API, and Google Picker API. Create a **Web application** OAuth client. For local development, add `http://localhost:5173` to **Authorized JavaScript origins**. Add the exact `GOOGLE_REDIRECT_URI` to **Authorized redirect URIs**. Use an HTTPS address reachable from the phone for mobile access.
+2. In `../backend/.env`, set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and a persistent `GOOGLE_TOKEN_ENCRYPTION_KEY`. Generate a new 32-byte key with `openssl rand -base64 32`. For Picker, set `GOOGLE_PICKER_APP_ID` to the project number and `GOOGLE_PICKER_API_KEY` to the browser API key. Restrict the key to the required APIs and websites, including the client origin and `https://docs.google.com/*`. [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker-sample)
+3. Apply the configuration with `make up` from the client directory. Sign in with Google or link a Google account in Integrations, then connect Calendar. With an external app in Testing, add the account as a test user. Calendar refresh tokens issued in that mode last seven days. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+4. Enable automatic Calendar import. The backend checks the primary calendar about once a minute, including while the client is closed. The first import looks ahead 90 days. Timed events qualify if they have either an invitee or a Google Meet link. Each event produces one draft. A reschedule is applied automatically if the local time was left untouched. The meeting card displays cancellations and time conflicts. Turning off import keeps existing drafts.
+5. After linking Google, choose **From Google Drive** in the meeting materials and pick a document. In the browser, you can select documents while creating a meeting and import them when saving the draft. In Companion, open the saved meeting in the system browser. Local file uploads are available independently of Google. Drive import supports Google Docs, TXT, Markdown, PDF, and DOCX. Add multiple documents one at a time. The file picker token is used only for import.
 
 ### Telegram
 
-В `../backend/.env` укажите `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` и постоянный `TELEGRAM_SESSION_ENCRYPTION_KEY`. Перезапустите Compose с новой конфигурацией. В разделе интеграций введите телефон, код Telegram и пароль двухэтапной проверки, если он включён. Выберите разрешённые чаты и сохраните выбор. Предложения встреч можно принять или отклонить. Сервер хранит зашифрованную сессию. Отключение останавливает чтение чатов.
+In `../backend/.env`, set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and a persistent `TELEGRAM_SESSION_ENCRYPTION_KEY`. Restart Compose with the updated configuration. In Integrations, enter your phone number, Telegram code, and two-step verification password if enabled. Select the chats the app can use and save the selection. You can accept or dismiss meeting suggestions. The server stores the session encrypted. Disconnecting stops chat access.
 
-Для GBrain используйте инструкцию выше и сохраните постоянный ключ шифрования при обновлениях контейнера. Если провайдер отзывает разрешение, переподключите соответствующий источник в разделе интеграций.
+For GBrain, follow the instructions above and preserve the encryption key when updating the backend container. If a provider revokes permission, reconnect the relevant source in Integrations.
 
-### Детекция тихой речи при записи встречи
+### Quiet speech detection during recording
 
-Для пробного запуска задайте `VITE_SILERO_VAD=1` в сервисе клиента. Для веб-прода передайте переменную как build arg в `Dockerfile`. Для Even Hub задайте её на этапе `pnpm build`. В режиме разработки `Dockerfile.dev` передаёт переменную Vite при запуске. Модель и WebAssembly поставляются с клиентом и выполняются в Web Worker. При ошибке загрузки клиент возвращается к детекции по уровню сигнала. После детекции клиент плавно усиливает тихую речь с учётом уровня фона и запаса до перегрузки. Для сравнения на исходной громкости задайте `VITE_SILERO_GAIN=0`. Эталонная запись микрофона и запись калибровки сохраняют исходную громкость.
+Set `VITE_SILERO_VAD=1` for the client service to try Silero VAD. For production web builds, pass it as a build argument to `Dockerfile`. For Even Hub, set it when running `pnpm build`. In development, `Dockerfile.dev` supplies the value to Vite at startup. The client bundles the model and WebAssembly and runs them in a Web Worker. If loading fails, it falls back to level-based detection. After detecting speech, the client gradually boosts quiet voices based on the background level and available headroom. Set `VITE_SILERO_GAIN=0` to compare with the original levels. The reference mic recording and calibration recording retain the original levels.

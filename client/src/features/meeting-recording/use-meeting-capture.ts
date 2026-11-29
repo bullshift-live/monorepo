@@ -28,6 +28,12 @@ import { errorMessage } from "../account/use-api-resource"
 type Menu = "listening" | "actions" | "pause" | "confirm"
 type Choice = "Hint history" | "Open Telegram" | "Open Gmail" | "Request hint" | "Dismiss hint" | "Save moment" | "Return to listening" | "Resume listening" | "Main menu" | "End meeting" | "Cancel"
 
+function actionIndex(choices: Choice[], selection: Choice | "", menu: Menu) {
+  const index = selection ? choices.indexOf(selection) : -1
+  // A replay or another client can dismiss the selected hint while the menu is open.
+  return selection && index < 0 && menu === "actions" ? choices.indexOf("Return to listening") : Math.max(0, index)
+}
+
 export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting; glasses: Glasses; live: LiveSession }) {
   const { t } = useTranslation()
   const { refresh } = useWorkspace()
@@ -40,8 +46,7 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const { latestHint, results, marked } = timeline
   const markTarget = results.filter(row => row.type === "response" && row.transcript
     && !row.request_id?.startsWith("hint_") && !marked.has(row.event_id)).at(-1)
-  const [menu, setMenu] = useState<Menu>("listening")
-  const [selection, setSelection] = useState("")
+  const [{ menu, selection }, setNavigation] = useState<{ menu: Menu; selection: Choice | "" }>({ menu: "listening", selection: "" })
   const [inboxSince,setInboxSince] = useState<string>()
   const recordingStartedAt = useRef<number | null>(null)
   const [seconds, setSeconds] = useState(0)
@@ -65,8 +70,7 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
     ((phase === "recording" && menu === "listening" && !inboxActive) ||
       (phase === "idle" && (menu === "listening" || menu === "pause"))))
   function showMenu(next: Menu) {
-    setMenu(next)
-    setSelection("")
+    setNavigation({ menu: next, selection: "" })
   }
 
   const inboxAction: Choice | undefined = (latestHint || notifications.stage === "deferred") && notifications.items.length
@@ -74,29 +78,30 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
   const hasHint = Boolean(latestHint)
   const canMark = Boolean(markTarget)
   const hasHistory = Boolean(timeline.hints.length)
-  const choices = useMemo(() => {
-    const choices: Choice[] = []
-    if (menu === "actions" && phase === "recording") {
-      if (inboxAction) choices.push(inboxAction)
-      if (ready) {
-        choices.push("Request hint")
-        if (hasHint) choices.push("Dismiss hint")
-        if (canMark) choices.push("Save moment")
-      }
-      choices.push("End meeting")
-      choices.push("Return to listening")
-      if (hasHistory) choices.push("Hint history")
-    } else if (menu === "pause" && phase === "idle" && !calibration) {
-      choices.push("Resume listening", "End meeting", "Main menu")
-      if (hasHistory) choices.push("Hint history")
-    } else if (menu === "confirm" && (phase === "idle" || phase === "recording")) {
-      choices.push("Cancel", "End meeting")
+  const availableActions = useMemo(() => {
+    const actions: Choice[] = []
+    if (inboxAction) actions.push(inboxAction)
+    if (ready) {
+      actions.push("Request hint")
+      if (hasHint) actions.push("Dismiss hint")
+      if (canMark) actions.push("Save moment")
     }
-    return choices
-  }, [menu, phase, inboxAction, ready, hasHint, canMark, hasHistory, calibration])
-  const selectedIndex = choices.findIndex(choice => choice === selection)
-  // A replay or another client can dismiss the selected hint while the menu is open.
-  const selected = selection && selectedIndex < 0 && menu === "actions" ? choices.indexOf("Return to listening") : Math.max(0, selectedIndex)
+    actions.push("End meeting", "Return to listening")
+    if (hasHistory) actions.push("Hint history")
+    return actions
+  }, [inboxAction, ready, hasHint, canMark, hasHistory])
+  const choices = useMemo(() => {
+    if (menu === "actions" && phase === "recording") return availableActions
+    const options: Choice[] = []
+    if (menu === "pause" && phase === "idle" && !calibration) {
+      options.push("Resume listening", "End meeting", "Main menu")
+      if (hasHistory) options.push("Hint history")
+    } else if (menu === "confirm" && (phase === "idle" || phase === "recording")) {
+      options.push("Cancel", "End meeting")
+    }
+    return options
+  }, [menu, phase, calibration, hasHistory, availableActions])
+  const selected = actionIndex(choices, selection, menu)
   const menuBody = choices.map((choice, index) => (index === selected ? "> " : "") + t(choice)).join("\n")
   const hint = reader.preview
   const previewLine = fitLensLine(hint?.text.trim().split(/\r?\n/, 1)[0] ?? "", 500, hintTextWidth)
@@ -269,10 +274,17 @@ export function useMeetingCapture({ meeting, glasses, live }: { meeting: Meeting
       return
     }
     if (input === "up" || input === "down") {
-      if (choices.length) {
-        const step = input === "up" ? -1 : 1
-        setSelection(choices[(selected + choices.length + step) % choices.length])
-      } else if (!calibrating && phase === "recording") showMenu("actions")
+      const step = input === "up" ? -1 : 1
+      setNavigation(current => {
+        if (current.menu === "listening" && !calibrating && phase === "recording") {
+          return { menu: "actions", selection: "" }
+        }
+        // The first swipe can open the menu before React paints the next frame.
+        const options = current.menu === "actions" && phase === "recording" ? availableActions : choices
+        if (!options.length) return current
+        const index = actionIndex(options, current.selection, current.menu)
+        return { ...current, selection: options[(index + options.length + step) % options.length] }
+      })
     } else if (input === "tap") {
       if (!choices.length) activate()
       else {

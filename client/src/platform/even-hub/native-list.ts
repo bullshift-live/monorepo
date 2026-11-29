@@ -65,7 +65,7 @@ export class NativeListRenderer {
     const text = (id: number, name: string, x: number, y: number, width: number, height: number, content: string) =>
       new TextContainerProperty({ containerID: id, containerName: name, xPosition: x, yPosition: y,
         width, height, content, isEventCapture: 0 })
-    const wide = ["mail-actions", "reply-options", "hint-history"].includes(model.name)
+    const wide = ["confirm", "mail-actions", "reply-options", "hint-history"].includes(model.name)
     const headingWidth = wide ? 528 : 528 - badgeWidth - 8
     const header = [text(1, "heading", 24, 20, headingWidth, 30, fitLensLine(model.title, headingWidth, model.name === "meetings" ? hintTextWidth : undefined))]
     if (!wide) header.push(text(2, "arrival", 552 - badgeWidth, 20, badgeWidth, 30, badge))
