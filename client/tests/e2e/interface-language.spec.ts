@@ -7,7 +7,7 @@ test("interface and conversation languages persist independently", async ({ page
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/me/preferences") {
-      preferences = route.request().postDataJSON()
+      preferences = { ...preferences, ...route.request().postDataJSON() }
       writes++
       return route.fulfill({ json: preferences })
     }
