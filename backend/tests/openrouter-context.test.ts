@@ -38,3 +38,25 @@ test("private image and scanned PDF bytes travel in the appropriate OpenRouter c
     assert.equal(await service.describeAttachment("google/gemini-3.8-flash",mime,"file",Buffer.from("abc"),new AbortController().signal),"Распознано");
   assert.deepEqual(types,["image_url","file"]);
 });
+
+test("Haiku and Luna omit unsupported sampling for structured output and attachments", async () => {
+  const requests: Record<string, unknown>[] = [];
+  const service = new OpenRouterService({openRouterKey: "test", requestTimeoutMs: 1000} as AppConfigService, {
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(String(options.body)));
+      return Response.json({choices: [{finish_reason: "stop", message: {content: "{}"}}]});
+    },
+  });
+
+  const signal = new AbortController().signal;
+  for (const model of ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]) {
+    await service.completeJson("", "", {model, schemaName: "test", schema: {}, maxTokens: 220}, signal);
+    await service.describeAttachment(model, "image/jpeg", "file", Buffer.from("abc"), signal);
+  }
+
+  assert.equal(requests.length, 4);
+  for (const request of requests) {
+    assert.equal(Object.hasOwn(request, "temperature"), false);
+    assert.deepEqual(request.reasoning, {effort: "none"});
+  }
+});

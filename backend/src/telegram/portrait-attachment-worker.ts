@@ -31,7 +31,7 @@ function current(job: Claim) {
 export class TelegramPortraitAttachmentWorker implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(TelegramPortraitAttachmentWorker.name);
   private readonly shutdown = new AbortController();
-  private readonly model = process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "google/gemini-3.8-flash";
+  private readonly model = process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "openai/gpt-6-luna";
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
 

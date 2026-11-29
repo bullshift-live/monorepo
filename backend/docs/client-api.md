@@ -104,7 +104,7 @@ export type TelegramUser = {
 ```json
 {
   "type": "configure",
-  "model": "google/gemini-3.8-flash",
+  "model": "anthropic/claude-haiku-5.5",
   "system_prompt": "Отвечай кратко на русском языке.",
   "conversation": [
     { "role": "user", "content": "Привет" },
@@ -407,7 +407,7 @@ ws.onmessage = ({ data }) => {
 Для запуска frontend можно использовать `GET /api/health`; он возвращает `status`, `openrouterConfigured`, `audioBackend`, `defaultModel` и `whisperEndpoint` (`null` для прямого режима). `openrouterConfigured` подтверждает наличие ключа, а не его валидность или доступность внешнего сервиса. Основной голосовой сценарий использует только WebSocket. `POST /api/voice` для загрузки готового файла и SSE в первом frontend-сценарии не требуется.
 
 
-В режиме `AUDIO_BACKEND=openrouter` WAV/MP3 отправляется в OpenRouter STT (по умолчанию `openai/whisper-1`), а распознанный текст — в текстовую модель OpenRouter. В режиме Whisper транскрипцию выполняет локальный сервис. Для HTTP `POST /api/voice` оба режима возвращают SSE `transcript` (распознанная реплика), затем `token`, `done` или `error`; OpenRouter STT поддерживает WAV/MP3, остальные кодеки доступны только в режиме локального Whisper. Это пакетная обработка фрагмента, не потоковое распознавание по мере прихода микрофонных фреймов.
+В режиме `AUDIO_BACKEND=openrouter` WAV/MP3 отправляется в OpenRouter STT (по умолчанию `elevenlabs/scribe-v2`), а распознанный текст — в текстовую модель OpenRouter. В режиме Whisper транскрипцию выполняет локальный сервис. Для HTTP `POST /api/voice` оба режима возвращают SSE `transcript` (распознанная реплика), затем `token`, `done` или `error`; OpenRouter STT поддерживает WAV/MP3, остальные кодеки доступны только в режиме локального Whisper. Это пакетная обработка фрагмента, не потоковое распознавание по мере прихода микрофонных фреймов.
 
 ## Входящие Telegram-сообщения на очках
 

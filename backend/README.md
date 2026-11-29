@@ -1,6 +1,6 @@
 # Голосовой ассистент для Telegram
 
-Сервер на **NestJS** предоставляет HTTP API и WebSocket для очков, Telegram Mini App и других отдельно поставляемых клиентов. Клиент отправляет аудиофреймы с микрофона через WebSocket. В основном режиме `AUDIO_BACKEND=openrouter` backend собирает реплику в WAV, распознаёт её через OpenRouter STT (`OPENROUTER_STT_MODEL`, по умолчанию `openai/whisper-1`), затем отправляет транскрипт текстовой модели `OPENROUTER_MODEL` для ответа с историей диалога. Текст ответа приходит токенами по тому же WebSocket. TTS и RAG не используются. Локальный Whisper сохранён как опциональный режим `AUDIO_BACKEND=whisper`. API-ключ OpenRouter хранится только на сервере.
+Сервер на **NestJS** предоставляет HTTP API и WebSocket для очков, Telegram Mini App и других отдельно поставляемых клиентов. Клиент отправляет аудиофреймы с микрофона через WebSocket. В основном режиме `AUDIO_BACKEND=openrouter` backend собирает реплику в WAV, распознаёт её через OpenRouter STT (`OPENROUTER_STT_MODEL`, по умолчанию `elevenlabs/scribe-v2`), затем отправляет транскрипт текстовой модели `OPENROUTER_MODEL` для ответа с историей диалога. Текст ответа приходит токенами по тому же WebSocket. TTS и RAG не используются. Локальный Whisper сохранён как опциональный режим `AUDIO_BACKEND=whisper`. API-ключ OpenRouter хранится только на сервере.
 
 ## Ветки и демостенд
 
@@ -31,7 +31,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Проверьте запуск командой `curl --fail http://localhost:8000/api/health`. В `.env.example` выбран `AUDIO_BACKEND=openrouter`: запускается только backend, локальный контейнер Whisper не требуется. Укажите действующий ключ **OpenRouter**, URL `https://openrouter.ai/api/v1`, STT-модель (`OPENROUTER_STT_MODEL`, по умолчанию `openai/whisper-1`) и текстовую модель в `OPENROUTER_MODEL`. Ключ другого шлюза, включая AtmoRouter, для этого URL не подходит.
+Проверьте запуск командой `curl --fail http://localhost:8000/api/health`. В `.env.example` выбран `AUDIO_BACKEND=openrouter`: запускается только backend, локальный контейнер Whisper не требуется. Укажите действующий ключ **OpenRouter**, URL `https://openrouter.ai/api/v1`, STT-модель (`OPENROUTER_STT_MODEL`, по умолчанию `elevenlabs/scribe-v2`) и текстовую модель в `OPENROUTER_MODEL`. Ключ другого шлюза, включая AtmoRouter, для этого URL не подходит.
 
 Для локального STT задайте `AUDIO_BACKEND=whisper` и запустите `docker compose --profile whisper up --build`. Whisper работает в контейнере Speaches на CPU; модель хранится в volume `whisper-models`. Первый запрос может занять больше времени из-за загрузки модели.
 
@@ -42,7 +42,7 @@ docker compose up --build
 ```dotenv
 OPENROUTER_API_KEY=...
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-OPENROUTER_MODEL=google/gemini-3.8-flash
+OPENROUTER_MODEL=anthropic/claude-haiku-5.5
 AUDIO_BACKEND=openrouter
 WHISPER_MODEL_ID=Systran/faster-whisper-small
 MAX_AUDIO_MB=25
@@ -51,7 +51,7 @@ TELEGRAM_API_HASH=...
 TELEGRAM_SESSION_ENCRYPTION_KEY=...
 ```
 
-Для предложений о встречах из Telegram Business модель задаётся отдельно в `TELEGRAM_INVITATION_MODEL`. В примере окружения выбран `google/gemini-2.5-flash-lite`; настройки окна диалога и тайм-аута находятся рядом в блоке `TELEGRAM_INVITATION_*` файла `.env`. Для обработки локальными правилами задайте `TELEGRAM_INVITATION_MODE=rules`. [Распознавание и API предложений](docs/backend-foundation-api.md#выбор-встречи-и-участников)
+Для предложений о встречах из Telegram Business модель задаётся отдельно в `TELEGRAM_INVITATION_MODEL`. В примере окружения выбран `anthropic/claude-haiku-5.5`; настройки окна диалога и тайм-аута находятся рядом в блоке `TELEGRAM_INVITATION_*` файла `.env`. Для обработки локальными правилами задайте `TELEGRAM_INVITATION_MODE=rules`. [Распознавание и API предложений](docs/backend-foundation-api.md#выбор-встречи-и-участников)
 
 Для Telegram добавьте `TELEGRAM_API_ID` и `TELEGRAM_API_HASH` из Telegram API settings. Сгенерируйте ключ шифрования сессий командой `openssl rand -base64 32` и добавьте его как `TELEGRAM_SESSION_ENCRYPTION_KEY`; сохраните ключ и не меняйте его, иначе существующие сессии нельзя будет расшифровать. PostgreSQL хранит несколько сессий; Telegram StringSession шифруется AES-256-GCM, клиент получает отдельный bearer-токен на 30 дней. Клиентский контракт авторизации, WebSocket и ручных Telegram-запросов находится в [`docs/client-api.md`](docs/client-api.md).
 

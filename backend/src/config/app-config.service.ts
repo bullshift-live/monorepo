@@ -66,11 +66,11 @@ export class AppConfigService {
     "https://openrouter.ai/api/v1"
   );
   readonly openRouterModel =
-    process.env.OPENROUTER_MODEL?.trim() || "openai/gpt-4o-mini";
+    process.env.OPENROUTER_MODEL?.trim() || "openai/gpt-6-luna";
   readonly openRouterSttModel =
-    process.env.OPENROUTER_STT_MODEL?.trim() || "openai/whisper-1";
+    process.env.OPENROUTER_STT_MODEL?.trim() || "elevenlabs/scribe-v2";
   readonly telegramInvitationMode = this.invitationMode();
-  readonly telegramInvitationModel = process.env.TELEGRAM_INVITATION_MODEL?.trim() || "google/gemini-2.5-flash-lite";
+  readonly telegramInvitationModel = process.env.TELEGRAM_INVITATION_MODEL?.trim() || "openai/gpt-6-luna";
   readonly telegramInvitationVoiceTimeoutMs = positiveInt("TELEGRAM_INVITATION_VOICE_TIMEOUT_MS", 15000, 60000);
   readonly telegramInvitationContextMessages = positiveInt("TELEGRAM_INVITATION_CONTEXT_MESSAGES", 8, 24);
   readonly telegramInvitationContextMinutes = positiveInt("TELEGRAM_INVITATION_CONTEXT_MINUTES", 30, 1440);

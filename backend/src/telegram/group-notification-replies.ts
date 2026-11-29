@@ -49,7 +49,7 @@ export class GroupNotificationReplies {
     const input={knowledge_documents,group:item.title,target:{id:item.message_id,text:item.body,reply_to_id:item.reply_to_id,quoted:item.quoted,link_preview:item.link_preview,sender:item.sender_name||item.sender_id},
       messages,owner_style_examples:messages.filter(m=>m.speaker==="owner").slice(-16).map(m=>m.text.slice(0,320))};
     const raw=await this.llm.completeJson(replyInstructions+" Write for the public group chat. "+quickReplyInstructions,
-      JSON.stringify(input),{model:process.env.TELEGRAM_PORTRAIT_MODEL?.trim()||"google/gemini-3.8-flash",
+      JSON.stringify(input),{model:process.env.TELEGRAM_PORTRAIT_MODEL?.trim()||"openai/gpt-6-luna",
       schemaName:"telegram_group_reply",schema:quickReplySchema,maxTokens:2048},AbortSignal.timeout(120000));
     let options:string[];
     try { options=quickReplyChoices(raw); }

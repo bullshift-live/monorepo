@@ -146,7 +146,7 @@ export class TelegramReplyService {
         const result=await this.llm.completeJson(replyInstructions + (summary
           ? " Summarize ALL history so far for the target reply. Keep ownership, material facts, dates, unresolved questions and short authentic examples of the owner's phrasing."
           : choices ? " "+quickReplyInstructions : " Return only the proposed reply in text."), JSON.stringify(input),{
-          model:process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "google/gemini-3.8-flash", schemaName:"telegram_reply_"+key,
+          model:process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "openai/gpt-6-luna", schemaName:"telegram_reply_"+key,
           schema:choices?quickReplySchema:{type:"object",properties:{[key]:{type:"string"}},additionalProperties:false,required:[key]},maxTokens:summary?4096:2048,
         },AbortSignal.timeout(120_000));
         if (choices) {

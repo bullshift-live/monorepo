@@ -8,7 +8,7 @@ import { claimPortraitBatch, deferPortraitBatch, finishPortraitBatch, portraitHi
 export class TelegramPortraitWorker implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(TelegramPortraitWorker.name);
   private readonly stop = new AbortController();
-  private readonly model = process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "google/gemini-3.8-flash";
+  private readonly model = process.env.TELEGRAM_PORTRAIT_MODEL?.trim() || "openai/gpt-6-luna";
   private timer?: NodeJS.Timeout;
   private active?: Promise<void>;
 
